@@ -131,3 +131,7 @@ th{font-size:13px;color:var(--mute);font-weight:500;border-bottom:2px solid var(
 @media(max-width:700px){.goal{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:420px){.duo{grid-template-columns:minmax(0,1fr)}}
 td code{white-space:nowrap;overflow-wrap:normal}
+.sol{border:1px solid var(--line);border-radius:12px;padding:0 16px;margin:10px 0}
+.sol summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:center}
+.sol[open]{padding-bottom:6px}
+.sol[open] summary{border-bottom:1px solid var(--line);margin-bottom:6px}

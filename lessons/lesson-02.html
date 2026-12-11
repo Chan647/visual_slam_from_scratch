@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2강 회전 표현 · Visual SLAM 강의노트</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;700&family=Noto+Sans+KR:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-root="../">
+<header class="top"><div class="top-in">
+  <a class="logo" href="../index.html"><i></i>Visual SLAM 강의노트</a>
+  <nav class="menu" aria-label="주 메뉴"><a href="../index.html">홈</a><a href="../index.html#curriculum">커리큘럼</a><a href="../index.html#how">공부 방법</a><a href="lesson-01.html">1강</a><a href="lesson-02.html" aria-current="page">2강</a></nav>
+</div></header>
+
+<div class="doc">
+<article>
+  <p class="crumb"><a href="../index.html#curriculum">커리큘럼</a> › 파트 1 · 수학 기초 › 2강</p>
+  <h1>회전 표현: 오일러각, 축-각, 쿼터니언</h1>
+  <p class="lede">1강에서 회전 행렬은 숫자 9개로 자유도 3개를 표현한다는 문제를 남겼음. 이 강의에서는 같은 회전을 더 적은 숫자로 적는 세 가지 방법을 다룬다. 사람이 읽기 쉬운 오일러각, 기하학적 의미가 가장 분명한 축-각, 그리고 SLAM 코드와 ROS 메시지 어디에나 나오는 쿼터니언이다. 각 표현이 어디서 편하고 어디서 깨지는지 알아 두면, 3강의 리 대수가 왜 필요한지도 자연스럽게 이해됨.</p>
+
+  <div class="goal">
+    <div><b>이 강의를 마치면</b><ul>
+      <li>roll, pitch, yaw를 회전 행렬로 바꾸고, 반대로 행렬에서 세 각을 꺼냄</li>
+      <li>짐벌 락이 왜 생기는지 행렬 식으로 보여 줌</li>
+      <li>로드리게스 공식으로 축-각을 회전 행렬로 바꿈</li>
+      <li>쿼터니언의 곱, 켤레, 점 회전을 손으로 계산함</li>
+      <li>slerp로 두 자세 사이를 보간함</li>
+      <li>Eigen, ROS, TUM, scipy의 쿼터니언 저장 순서를 구분함</li>
+    </ul></div>
+    <div><b>준비물</b><p>1강의 회전 행렬, 열 = 축 규칙, 고정축과 현재축. 벡터의 내적과 외적.</p><b>예상 시간</b><p>읽기 2시간, 예제와 코드 1시간 30분, 연습문제 50분</p></div>
+  </div>
+
+  <div class="lab">
+    <div class="fig" role="img" aria-label="roll, pitch, yaw로 돌린 몸체 좌표계와 회전축을 3D로 보여주는 그림"><svg id="svg2"></svg></div>
+    <div class="panel">
+      <div class="res"><b>쿼터니언 (w, x, y, z)</b><span class="big" id="qout"></span></div>
+      <div class="ctl"><label for="roll">roll (몸체 x축) <output id="rollo"></output></label><input type="range" id="roll" min="-180" max="180" step="5" value="0"></div>
+      <div class="ctl"><label for="pitch">pitch (몸체 y축) <output id="pitcho"></output></label><input type="range" id="pitch" min="-90" max="90" step="5" value="0"></div>
+      <div class="ctl"><label for="yaw">yaw (몸체 z축) <output id="yawo"></output></label><input type="range" id="yaw" min="-180" max="180" step="5" value="0"></div>
+      <p class="flash" id="lockMsg" style="margin:0"></p>
+      <div class="bar" style="margin-top:0"><button class="btn" id="lock2" type="button">짐벌 락 만들기</button><button class="btn" id="ex2" type="button">9절 예제 값</button><button class="btn" id="reset2" type="button">처음으로</button></div>
+    </div>
+  </div>
+  <div class="mats" id="mats"></div>
+  <p class="cap">실험실: 세 슬라이더는 ROS와 같은 ZYX 순서의 오일러각이다. 그림의 점선은 월드 축, 굵은 화살표는 몸체 축, 노란 점선은 이 자세를 한 번에 만드는 회전축 n을 뜻함. 몸체 축 색은 rviz와 같게 x 빨강, y 초록, z 파랑으로 표시함. <b>짐벌 락 만들기</b>를 누른 뒤 roll과 yaw를 같은 양만큼 함께 움직여 보자. 그림도 행렬도 변하지 않음.</p>
+
+  <h2>1. 왜 표현이 여러 개 필요한가</h2>
+  <p>회전 행렬은 점을 돌리는 계산에는 최고의 도구다. 곱셈 한 번으로 점을 옮기고, 곱셈 한 번으로 회전을 이어 붙이고, 전치 한 번으로 뒤집음. 그런데 다른 일을 시키면 단점이 드러난다.</p>
+  <ul>
+    <li><b>저장과 통신</b>: 숫자 9개를 보내야 함. 자유도가 3개이니 6개는 낭비다.</li>
+    <li><b>사람이 읽기</b>: 행렬 9칸을 보고 "로봇이 왼쪽으로 30° 돌았고 앞으로 5° 숙였다"를 바로 알아보기 어려움.</li>
+    <li><b>최적화</b>: 9개 숫자를 각각 조금씩 고치면 결과가 더 이상 회전 행렬이 아니게 됨. 1강 4절 끝에서 본 문제다.</li>
+    <li><b>보간</b>: 두 회전 행렬을 원소별로 평균 내면 회전 행렬이 아닌 행렬이 나옴.</li>
+  </ul>
+  <p>그래서 목적에 따라 다른 표현을 쓴다. 미리 결론을 보면 이렇다.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>표현</th><th>숫자 개수</th><th>강점</th><th>약점</th></tr></thead>
+    <tbody>
+      <tr><td>회전 행렬</td><td>9</td><td>점 회전과 합성이 곱셈 하나</td><td>제약 6개, 사람이 읽기 어려움</td></tr>
+      <tr><td>오일러각</td><td>3</td><td>사람이 읽고 쓰기 쉬움</td><td>짐벌 락, 순서 규약이 12가지</td></tr>
+      <tr><td>축-각, 회전 벡터</td><td>3 (또는 4)</td><td>기하학적 의미가 분명함, 최적화의 기반</td><td>합성이 복잡함, θ = 180° 근처가 까다로움</td></tr>
+      <tr><td>단위 쿼터니언</td><td>4</td><td>특이점 없음, 합성과 보간이 깔끔함</td><td>q와 −q가 같은 회전, 저장 순서 혼동</td></tr>
+    </tbody>
+  </table></div>
+  <p>자유도 3개짜리 회전을 숫자 3개로 적는 방법은 어떻게 하든 어딘가에 특이점이 생긴다. 이건 표현을 잘못 고른 탓이 아니라 회전 공간 자체의 위상 때문에 피할 수 없는 성질로 알려져 있음. 쿼터니언은 숫자를 하나 더 쓰는 대신 특이점을 없앤 표현이고, 3강의 리 대수는 "기준은 쿼터니언이나 행렬로 들고, 작은 변화만 숫자 3개로 적는" 방식으로 이 문제를 피함.</p>
+
+  <h2>2. 오일러각</h2>
+  <h3>세 번 나눠 돌리기</h3>
+  <p>오일러각은 임의의 회전을 좌표축 기준 회전 세 번으로 나눠 적는 방법이다. 비행기 조종사가 쓰는 말 그대로 roll(옆으로 기울기), pitch(앞뒤로 숙이기), yaw(좌우로 방향 틀기)로 부를 수 있어서 사람에게 가장 직관적이다. launch 파일의 센서 장착 각도, rviz 화면에 찍히는 자세, IMU 드라이버의 출력처럼 사람이 보는 곳에는 거의 오일러각이 쓰인다.</p>
+  <p>문제는 "어느 축을, 어떤 순서로, 어느 기준으로" 돌리는지가 정해져 있지 않다는 점이다. 축 순서만 따져도 12가지가 있음.</p>
+  <ul>
+    <li><b>Tait-Bryan 각</b>: 세 축을 모두 한 번씩 씀. XYZ, XZY, YXZ, YZX, ZXY, ZYX의 6가지. 로보틱스와 항공에서 roll-pitch-yaw라고 부르는 것이 여기에 해당.</li>
+    <li><b>고유 오일러각(proper Euler)</b>: 첫 축과 마지막 축이 같음. ZXZ, ZYZ 등 6가지. 고전 역학과 일부 로봇 팔 문헌에서 쓰인다.</li>
+  </ul>
+  <p>여기에 1강 6절의 "고정축 기준인가, 현재축 기준인가"가 곱해지므로, 숫자 세 개만 받아서는 어떤 회전인지 알 수 없음. 오일러각을 주고받을 때는 반드시 순서와 기준을 같이 적어야 함.</p>
+
+  <h3>내재적 회전과 외재적 회전</h3>
+  <p>1강에서 배운 두 기준에 이름을 붙이면 이렇다.</p>
+  <ul>
+    <li><b>외재적(extrinsic)</b>: 매번 처음의 고정된 월드 축을 기준으로 돌림. 새 회전을 왼쪽에 곱함.</li>
+    <li><b>내재적(intrinsic)</b>: 매번 이미 돌아간 몸체 축을 기준으로 돌림. 새 회전을 오른쪽에 곱함.</li>
+  </ul>
+  <p>둘 사이에는 깔끔한 관계가 있음. 몸체 축 기준으로 Z → Y → X 순서로 돌린 결과(내재적 ZYX)와 월드 축 기준으로 X → Y → Z 순서로 돌린 결과(외재적 XYZ)가 정확히 같음. 식으로 확인하면 바로 보인다.</p>
+<pre><code>내재적 Z→Y→X :  R = Rz(ψ) · Ry(θ) · Rx(φ)     (새 회전을 오른쪽에 붙여 나감)
+외재적 X→Y→Z :  R = Rz(ψ) · Ry(θ) · Rx(φ)     (새 회전을 왼쪽에 붙여 나감)
+                    ↑ 마지막에 한 것        ↑ 처음 한 것</code></pre>
+  <p>순서를 뒤집고 기준을 바꾸면 같은 곱이 나온다. 이 강의에서는 φ(phi)를 roll, θ(theta)를 pitch, ψ(psi)를 yaw로 씀.</p>
+  <div class="note"><b>ROS의 규약:</b> REP 103은 roll, pitch, yaw를 "고정축 X, Y, Z 순서"로 정의함. 위 관계에 따라 이는 몸체 축 Z → Y → X 순서와 같고, 행렬로는 R = Rz(yaw)·Ry(pitch)·Rx(roll)이다. tf2의 <code>setRPY(roll, pitch, yaw)</code>, URDF의 <code>rpy</code> 속성, static_transform_publisher의 각도 인자(입력 순서는 yaw, pitch, roll)가 모두 이 규약을 따른다. 이 강의와 실험실도 같은 규약을 씀.</div>
+
+  <h3>오일러각에서 회전 행렬로</h3>
+  <p>R = Rz(ψ)·Ry(θ)·Rx(φ)를 직접 곱하면 다음이 나옴. c는 cos, s는 sin을 줄여 쓴 것이다.</p>
+<pre><code>        [ cψcθ    cψsθsφ − sψcφ    cψsθcφ + sψsφ ]
+R  =    [ sψcθ    sψsθsφ + cψcφ    sψsθcφ − cψsφ ]
+        [ −sθ        cθsφ              cθcφ      ]</code></pre>
+  <p>외울 필요는 없음. 1강의 Rx, Ry, Rz를 순서대로 곱하면 언제든 다시 만들 수 있고, 첫 열 (cψcθ, sψcθ, −sθ)가 "몸체 x축, 즉 로봇의 앞 방향이 월드에서 가리키는 방향"이라는 것만 확인해 두면 충분함. yaw ψ만큼 돌고 pitch θ만큼 고개를 숙인 방향이니 맞음.</p>
+
+  <h3>회전 행렬에서 오일러각으로</h3>
+  <p>반대 방향은 위 행렬의 원소를 골라 읽으면 됨. r<sub>ij</sub>는 i행 j열 원소다.</p>
+<pre><code>pitch θ = −asin(r31)                 (또는 atan2(−r31, √(r32² + r33²)))
+roll  φ = atan2(r32, r33)            (cθsφ / cθcφ)
+yaw   ψ = atan2(r21, r11)            (sψcθ / cψcθ)</code></pre>
+  <p>roll과 yaw는 둘 다 cos θ로 나눈 꼴이라 cos θ가 0이 아니어야 의미가 있음. pitch가 ±90°에 가까워지면 r32, r33, r21, r11이 모두 0에 가까워지고, atan2(0, 0)은 아무 값이나 돌려준다. 이 현상이 다음 절의 짐벌 락이다.</p>
+  <div class="note"><b>답이 하나가 아님:</b> (φ, θ, ψ)와 (φ + 180°, 180° − θ, ψ + 180°)는 정확히 같은 회전 행렬을 만듦. 그래서 행렬에서 각도를 꺼낼 때는 "pitch를 −90°~90°로 제한한다" 같은 규칙을 정해야 답이 하나로 정해짐. 실험실 아래의 "같은 자세, 다른 오일러각" 칸에서 확인할 수 있음.</div>
+
+  <h3>각도가 한 바퀴 돌아오는 문제</h3>
+  <p>오일러각에는 짐벌 락만큼 자주 부딪히는 문제가 하나 더 있음. yaw 179°와 −179°는 2° 차이밖에 안 나는 거의 같은 방향인데, 숫자로는 358 차이가 남. 두 값을 그냥 평균 내면 0°, 즉 정반대 방향이 나옴. 칼만 필터가 yaw 오차를 −358°로 계산해 로봇이 제자리에서 한 바퀴 돌아 버리는 버그, 각도 보간 중 로봇이 반대쪽으로 빙 도는 버그가 모두 여기서 나온다. 각도끼리 빼고 나면 반드시 −180°~180°로 다시 감싸는(wrap) 처리가 필요함.</p>
+<pre><code>def wrap(a):                      # 라디안을 (−π, π] 범위로
+    return (a + np.pi) % (2 * np.pi) - np.pi
+
+err = wrap(yaw_meas - yaw_pred)   # 뺄셈 뒤에 꼭 감싼다</code></pre>
+
+  <h2>3. 짐벌 락</h2>
+  <h3>pitch = 90°에서 무슨 일이 생기나</h3>
+  <p>짐벌 락을 말로만 들으면 신비롭지만 식으로 보면 단순함. 2절의 R에 θ = 90°를 넣어 보자. cos 90° = 0, sin 90° = 1이다.</p>
+<pre><code>Ry(90°) · Rx(φ) = [  0  0  1 ] [ 1   0    0  ]   [  0   sφ   cφ ]
+                  [  0  1  0 ] [ 0   cφ  −sφ ] = [  0   cφ  −sφ ]
+                  [ −1  0  0 ] [ 0   sφ   cφ ]   [ −1   0    0  ]
+
+Rz(ψ) · (위 결과) = [  0   sin(φ−ψ)   cos(φ−ψ) ]
+                   [  0   cos(φ−ψ)  −sin(φ−ψ) ]
+                   [ −1      0          0     ]</code></pre>
+  <p>결과 행렬에는 φ와 ψ가 따로 나오지 않고 <b>φ − ψ</b>라는 차이로만 나옴. roll을 10°, yaw를 0°로 두든, roll을 40°, yaw를 30°로 두든 같은 자세다. 세 숫자 중 두 개가 사실상 하나로 합쳐져 자유도가 하나 사라진 셈이고, 이것이 짐벌 락이다. θ = −90°에서는 같은 계산으로 φ + ψ만 남음.</p>
+  <h3>그림으로 보는 이유</h3>
+  <p>몸체 축 기준으로 생각하면 이유가 보인다. yaw는 월드 z축으로 돌리는 것으로 시작하고, pitch로 고개를 90° 숙이면 로봇의 앞 방향(몸체 x축)이 바로 아래를 향함. 이제 roll은 몸체 x축 기준 회전인데, 그 축이 처음 yaw를 돌린 수직축과 같은 직선 위에 놓여 있음. 결국 roll과 yaw가 같은 축을 돌리게 되어, 세 슬라이더를 어떻게 움직여도 만들 수 없는 회전 방향이 하나 생긴다. 실험실에서 <b>짐벌 락 만들기</b>를 누르면 몸체 x축(빨강)이 월드 z축과 겹쳐 있는 모습을 볼 수 있음.</p>
+  <h3>실제로 문제가 되는 곳</h3>
+  <p>짐벌 락은 자세 자체가 이상해지는 현상이 아님. 회전 행렬과 쿼터니언은 pitch 90°도 아무 문제 없이 표현함. 고장 나는 건 오일러각이라는 "좌표"뿐이다. 지구의 북극에서 경도가 정해지지 않는 것과 같은 이치다. 그런데 실무에서는 이 좌표가 고장 나는 순간 계산이 무너진다.</p>
+  <ul>
+    <li><b>각속도 적분</b>: 자이로가 재는 몸체 각속도 ω와 오일러각 변화율 사이의 관계식에 tan θ와 1/cos θ가 들어 있음. θ가 90°에 가까워지면 오일러각 변화율이 무한대로 튐.</li>
+    <li><b>최적화</b>: 오일러각을 변수로 두고 최적화하면, 짐벌 락 근처에서 야코비안의 두 열이 거의 같아져 문제가 풀리지 않음(5강에서 다룬다).</li>
+    <li><b>필터</b>: 오일러각으로 상태를 둔 EKF는 큰 기동에서 공분산이 망가짐.</li>
+  </ul>
+<pre><code>몸체 각속도 (ZYX 오일러각 기준)
+ω_x = φ̇ − ψ̇ sinθ
+ω_y = θ̇ cosφ + ψ̇ sinφ cosθ
+ω_z = −θ̇ sinφ + ψ̇ cosφ cosθ
+
+거꾸로 풀면 ψ̇ = (ω_y sinφ + ω_z cosφ) / cosθ   ← θ = ±90°에서 0으로 나눔</code></pre>
+  <p>평지를 다니는 AMR이나 차량은 pitch가 90°에 갈 일이 없어서 오일러각을 써도 거의 문제가 없음. 반면 드론, 손에 든 카메라, 휴머노이드의 머리처럼 자유롭게 도는 물체에서는 언제든 생길 수 있음. 그래서 Visual SLAM과 VIO 코드는 내부에서 오일러각을 쓰지 않고, 화면에 보여 줄 때만 변환함.</p>
+  <div class="note"><b>이름의 유래:</b> 짐벌은 축이 세 개인 고리 장치로, 옛날 관성 항법 장치는 자이로를 짐벌 안에 매달아 자세를 쟀음. 바깥 고리와 안쪽 고리의 축이 한 직선에 놓이면 장치가 한 방향 회전을 잃어버리는데, 이것이 말 그대로의 짐벌 락이다. 아폴로 우주선도 이 문제 때문에 자세가 특정 범위를 넘지 않도록 운용했다고 알려져 있음.</div>
+
+  <h2>4. 축-각 표현과 회전 벡터</h2>
+  <h3>오일러의 회전 정리</h3>
+  <p>3D에서 원점을 고정한 회전은 아무리 복잡해 보여도 항상 어떤 축 하나를 기준으로 한 번 돌린 것과 같음. 이것이 오일러의 회전 정리다. 그 축을 단위벡터 n, 돌린 각도를 θ라 하면 회전은 (n, θ) 한 쌍으로 표현됨. 실험실의 노란 점선이 바로 지금 자세의 n이다. 세 슬라이더를 어떻게 조합하든 노란 축 하나로 한 번에 같은 자세를 만들 수 있음.</p>
+  <p>n은 단위벡터라 자유도가 2개, θ가 1개이므로 합쳐서 자유도 3개다. 둘을 곱해 벡터 하나로 만든 것을 <b>회전 벡터</b>(rotation vector)라고 부른다.</p>
+<pre><code>φ = θ · n          (방향은 회전축, 길이는 회전 각도 [rad])
+예: z축 기준 90°  →  φ = (0, 0, π/2) ≈ (0, 0, 1.571)</code></pre>
+  <p>회전 벡터는 숫자 3개에 제약이 없다는 점이 큰 장점이다. 아무 3D 벡터나 회전 벡터로 쓸 수 있으므로, 최적화 알고리즘이 숫자를 자유롭게 고쳐도 항상 올바른 회전이 나옴. OpenCV의 <code>solvePnP</code>가 회전을 rvec(회전 벡터)로 돌려주는 것도, Ceres와 g2o가 회전 업데이트를 3차원 벡터로 다루는 것도 이 때문이다. 3강에서 이 벡터가 리 대수 so(3)의 원소라는 사실을 보게 됨.</p>
+
+  <h3>반대칭 행렬(hat 연산자)</h3>
+  <p>로드리게스 공식을 쓰려면 외적을 행렬 곱으로 바꾸는 도구가 필요함. 벡터 a = (a1, a2, a3)에 대해 다음 행렬을 a<sup>∧</sup>(a hat)라고 쓴다.</p>
+<pre><code>        [  0   −a3   a2 ]
+a^  =   [  a3   0   −a1 ]        a^ · b = a × b
+        [ −a2   a1   0  ]</code></pre>
+  <p>(a<sup>∧</sup>)ᵀ = −a<sup>∧</sup>이므로 반대칭(skew-symmetric) 행렬이라고 부른다. 대각 원소가 0이고 위아래가 부호만 반대라서 숫자 3개로 정해짐. 이 연산자는 3강부터 거의 모든 식에 나오니 손으로 한 번 써 보는 것이 좋음.</p>
+
+  <h3>로드리게스 공식 유도</h3>
+  <p>단위 축 n을 기준으로 벡터 v를 θ만큼 돌린 결과를 구해 보자. 핵심은 v를 축에 평행한 성분과 수직인 성분으로 나누는 것이다.</p>
+<pre><code>v∥ = (n·v) n              축 방향 성분: 회전해도 그대로
+v⊥ = v − v∥               축에 수직인 성분: 축 둘레로 원을 그림
+n × v                     v⊥를 축 둘레로 90° 돌린 벡터 (길이도 |v⊥|와 같음)</code></pre>
+  <p>v⊥와 n × v는 축에 수직인 평면에서 서로 수직이고 길이가 같으니, 이 둘을 그 평면의 x축, y축처럼 쓸 수 있음. 평면에서 θ만큼 돌리는 건 1강의 2D 회전과 같으므로</p>
+<pre><code>v' = v∥ + cosθ · v⊥ + sinθ · (n × v)
+   = cosθ · v + (1 − cosθ)(n·v) n + sinθ · (n × v)</code></pre>
+  <p>(n·v)n = n nᵀ v, n × v = n<sup>∧</sup> v로 바꿔 v를 오른쪽으로 묶으면 회전 행렬이 나옴.</p>
+<pre><code>R = cosθ · I + (1 − cosθ) · n nᵀ + sinθ · n^</code></pre>
+  <p>이것이 <b>로드리게스 공식</b>이다. n nᵀ = I + (n<sup>∧</sup>)²라는 항등식을 쓰면 다음 꼴로도 쓸 수 있고, 교재마다 두 형태가 섞여 나오니 둘 다 알아 두자.</p>
+<pre><code>R = I + sinθ · n^ + (1 − cosθ) · (n^)²</code></pre>
+  <div class="note"><b>검산 하나:</b> n = (0, 0, 1), θ = 90°를 넣으면 n nᵀ는 (3, 3) 원소만 1이고, n<sup>∧</sup>는 (1, 2)에 −1, (2, 1)에 1을 가짐. 첫 형태에 넣으면 cos 90° = 0이므로 R = n nᵀ + n<sup>∧</sup> = [[0, −1, 0], [1, 0, 0], [0, 0, 1]]. 1강의 Rz(90°)와 정확히 같음.</div>
+
+  <h3>회전 행렬에서 축-각으로</h3>
+  <p>거꾸로 R이 주어졌을 때 θ와 n을 구하는 방법도 로드리게스 공식에서 나옴. 양변의 대각합(trace)을 취하면 tr(I) = 3, tr(n nᵀ) = |n|² = 1, tr(n<sup>∧</sup>) = 0이므로</p>
+<pre><code>tr(R) = 3cosθ + (1 − cosθ) = 1 + 2cosθ
+θ = arccos( (tr(R) − 1) / 2 )</code></pre>
+  <p>축 n은 회전해도 변하지 않는 방향이므로 R n = n을 만족함. 즉 n은 R의 고유값 1에 해당하는 고유벡터다. 실제 계산에서는 R − Rᵀ = 2 sinθ · n<sup>∧</sup>라는 성질을 써서 반대칭 부분에서 바로 꺼내는 경우가 많음.</p>
+<pre><code>n = 1 / (2 sinθ) · ( r32 − r23,  r13 − r31,  r21 − r12 )</code></pre>
+  <p>이 식은 sinθ로 나누므로 두 곳에서 조심해야 함.</p>
+  <ul>
+    <li><b>θ ≈ 0</b>: 회전이 거의 없어서 축이 정해지지 않음. 회전 벡터 θn은 0에 가까운 값으로 잘 정의되므로, 구현에서는 작은 각도용 근사식(테일러 전개)으로 바꿔서 계산함.</li>
+    <li><b>θ ≈ 180°</b>: sinθ가 0이 되어 위 식을 쓸 수 없음. 이때는 R + I = 2 n nᵀ에서 n을 꺼낸다. 축의 부호(n과 −n)가 모두 같은 회전이라는 점도 함께 처리해야 함.</li>
+  </ul>
+  <p>Eigen의 <code>AngleAxisd</code>, OpenCV의 <code>cv::Rodrigues</code>, Sophus의 <code>SO3::log()</code>는 이런 경우를 모두 처리해 둔 구현이다. 직접 짤 때는 이 두 경계에서 테스트하는 습관을 들이자.</p>
+
+  <h3>예제: 축을 돌려 막는 회전</h3>
+  <p>축 n = (1, 1, 1)/√3 기준으로 120° 돌리면 어떤 회전이 될까? cos 120° = −1/2, sin 120° = √3/2, n nᵀ는 모든 원소가 1/3인 행렬이다.</p>
+<pre><code>R = −½ I + (3/2)·(1/3)·J + (√3/2)·(1/√3)·[  0 −1  1 ]      J: 모든 원소가 1
+                                         [  1  0 −1 ]
+                                         [ −1  1  0 ]
+
+  = −½ I + ½ J + ½ [ 0 −1  1 ]     [ 0  0  1 ]
+                   [ 1  0 −1 ]  =  [ 1  0  0 ]
+                   [−1  1  0 ]     [ 0  1  0 ]</code></pre>
+  <p>열을 읽으면 x축은 (0, 1, 0)인 y축으로, y축은 z축으로, z축은 x축으로 감. 세 축을 한 칸씩 돌려 막는 회전이다. 대각합은 0이니 arccos((0 − 1)/2) = 120°로 거꾸로도 맞음. 이 행렬은 9절 예제에서 다시 나온다.</p>
+
+  <h2>5. 쿼터니언</h2>
+  <h3>복소수의 확장</h3>
+  <p>2D 회전은 복소수로 아주 깔끔하게 표현됨. 점 (x, y)를 복소수 x + yi로 두면, θ만큼 돌리는 건 e<sup>iθ</sup> = cosθ + i sinθ를 곱하는 것과 같음. 쿼터니언은 이 아이디어를 3D로 넓힌 것으로, 1843년 해밀턴이 만들었음. 허수 단위를 세 개 두고 다음 규칙을 준다.</p>
+<pre><code>q = w + x·i + y·j + z·k
+
+i² = j² = k² = ijk = −1
+ij = k,  jk = i,  ki = j
+ji = −k, kj = −i, ik = −j      ← 순서를 바꾸면 부호가 바뀜</code></pre>
+  <p>w를 실수부(스칼라부), (x, y, z)를 허수부(벡터부)라 부르고, 흔히 q = (w, <b>v</b>)로 줄여 씀. ij = k, ji = −k처럼 곱셈 순서에 따라 결과가 달라지는 것은 3D 회전의 순서가 중요하다는 사실과 정확히 맞아떨어진다.</p>
+
+  <h3>곱셈</h3>
+  <p>위 규칙대로 전개해 정리하면 두 쿼터니언의 곱은 벡터의 내적과 외적으로 적을 수 있음. 이 식 하나만 알면 나머지는 모두 유도됨.</p>
+<pre><code>q1 ⊗ q2 = ( w1·w2 − v1·v2 ,  w1·v2 + w2·v1 + v1 × v2 )
+            └── 스칼라부 ──┘  └────────── 벡터부 ──────────┘</code></pre>
+  <p>외적 v1 × v2 항 때문에 교환법칙이 성립하지 않음. 이 밖에 필요한 연산은 다음과 같음.</p>
+  <ul>
+    <li><b>켤레(conjugate)</b>: q* = (w, −v). 벡터부의 부호만 바꿈.</li>
+    <li><b>크기(norm)</b>: |q| = √(w² + x² + y² + z²). q ⊗ q* = (|q|², 0)이 성립함.</li>
+    <li><b>역원</b>: q⁻¹ = q* / |q|². 단위 쿼터니언(|q| = 1)이면 역원이 그냥 켤레라서, 회전 행렬의 역행렬이 전치인 것과 같은 편리함이 있음.</li>
+  </ul>
+
+  <h3>회전을 쿼터니언으로</h3>
+  <p>축 n, 각도 θ의 회전은 다음 단위 쿼터니언으로 표현됨.</p>
+<pre><code>q = ( cos(θ/2),  sin(θ/2) · n )
+
+예: z축 기준 90°  →  q = (cos45°, 0, 0, sin45°) ≈ (0.7071, 0, 0, 0.7071)</code></pre>
+  <p>점 p를 돌릴 때는 p를 스칼라부 0인 쿼터니언 (0, p)로 만든 뒤 양쪽에서 감싸 곱함.</p>
+<pre><code>p' = q ⊗ (0, p) ⊗ q*</code></pre>
+  <p>θ가 아니라 θ/2가 들어가는 이유가 여기에 있음. q가 왼쪽에서 한 번, q*가 오른쪽에서 한 번 작용하면서 각자 θ/2씩 돌리고, 두 번이 합쳐져 θ가 됨. 왼쪽에서만 곱하면 결과의 스칼라부가 0이 되지 않아 3D 벡터로 돌아오지 않음.</p>
+  <div class="note"><b>손으로 확인:</b> q = (c, 0, 0, s), c = s = √2/2로 p = (1, 0, 0)을 돌려 보자. 먼저 q ⊗ (0, p)의 스칼라부는 0 − (0, 0, s)·(1, 0, 0) = 0, 벡터부는 c·(1, 0, 0) + (0, 0, s) × (1, 0, 0) = (c, s, 0)이다. 여기에 q* = (c, 0, 0, −s)를 오른쪽에서 곱하면 스칼라부는 0 − (c, s, 0)·(0, 0, −s) = 0, 벡터부는 c·(c, s, 0) + (c, s, 0) × (0, 0, −s) = (c² − s², 2cs, 0) = (cos 90°, sin 90°, 0) = (0, 1, 0). x축 위의 점이 y축으로 돌아갔음.</div>
+
+  <h3>합성과 역회전</h3>
+  <p>회전을 이어 붙이는 건 쿼터니언 곱 하나로 끝남. q<sub>1</sub>을 먼저 적용하고 q<sub>2</sub>를 그 위에 (고정축 기준으로) 적용하면</p>
+<pre><code>q2 ⊗ (q1 ⊗ p ⊗ q1*) ⊗ q2*  =  (q2 ⊗ q1) ⊗ p ⊗ (q2 ⊗ q1)*</code></pre>
+  <p>이므로 합성 회전은 q<sub>2</sub> ⊗ q<sub>1</sub>이다. 회전 행렬의 R<sub>2</sub>·R<sub>1</sub>과 곱하는 순서가 같음. 1강의 첨자 규칙도 그대로 통해서 q<sub>wc</sub> = q<sub>wb</sub> ⊗ q<sub>bc</sub>처럼 안쪽 첨자가 맞물림. 역회전은 켤레 q*로, 회전 행렬의 Rᵀ에 해당.</p>
+  <p>계산량도 비교해 볼 만함. 회전 두 개를 합성할 때 행렬은 곱셈 27번, 쿼터니언은 16번이 필요함. 반면 점 하나를 돌릴 때는 행렬이 곱셈 9번으로 더 가벼움. 그래서 자세를 저장하고 이어 붙이는 곳에서는 쿼터니언을, 수많은 3D 점을 한꺼번에 돌릴 때는 쿼터니언을 행렬로 한 번 바꾼 뒤 행렬을 씀.</p>
+
+  <h3>쿼터니언과 회전 행렬 사이의 변환</h3>
+  <p>p' = q ⊗ p ⊗ q*를 전개하면 단위 쿼터니언에 해당하는 회전 행렬이 나옴.</p>
+<pre><code>    [ 1 − 2(y² + z²)    2(xy − wz)       2(xz + wy)    ]
+R = [ 2(xy + wz)        1 − 2(x² + z²)   2(yz − wx)    ]
+    [ 2(xz − wy)        2(yz + wx)       1 − 2(x² + y²) ]</code></pre>
+  <p>반대로 R에서 q를 구할 때 가장 단순한 식은 대각합을 쓰는 것이다.</p>
+<pre><code>w = ½ √(1 + tr R)
+x = (r32 − r23) / (4w),  y = (r13 − r31) / (4w),  z = (r21 − r12) / (4w)</code></pre>
+  <p>그런데 θ가 180°에 가까우면 w가 0에 가까워져 4w로 나누는 것이 위험함. 실제 구현(Eigen, 실험실 코드)은 w, x, y, z 중 가장 큰 값을 먼저 구하고 그 값으로 나머지를 나누는 방법(셰퍼드 방법)을 쓴다. 직접 구현할 일이 있으면 이 방법을 쓰자.</p>
+
+  <h3>q와 −q는 같은 회전</h3>
+  <p>p' = q ⊗ p ⊗ q*에서 q 대신 −q를 넣으면 부호가 두 번 곱해져 결과가 같음. 즉 단위 쿼터니언 두 개가 회전 하나에 대응함. 축-각으로 보면 −q = (cos(θ/2 + 180°), sin(θ/2 + 180°) n)이니 θ + 360°만큼 돈 것과 같고, 이는 결국 같은 회전이다. 이 성질을 이중 피복(double cover)이라고 부른다.</p>
+  <p>실무에서는 두 가지를 조심하면 됨.</p>
+  <ul>
+    <li><b>비교</b>: 두 쿼터니언이 같은 회전인지 볼 때 q1 == q2로 비교하면 안 되고, |q1·q2|가 1에 가까운지 봐야 함.</li>
+    <li><b>보간과 평균</b>: q1과 q2의 내적이 음수면 둘 중 하나의 부호를 뒤집은 뒤 보간해야 최단 경로로 감. 6절에서 다룬다.</li>
+  </ul>
+  <p>많은 라이브러리가 w ≥ 0인 쪽을 대표로 고르도록 정규화해 두고, 실험실도 그렇게 표시함.</p>
+
+  <h3>정규화</h3>
+  <p>회전 행렬은 수치 오차가 쌓이면 직교성이 깨지고 다시 맞추기가 번거로웠음(1강 12절). 단위 쿼터니언은 크기로 한 번 나누기만 하면 다시 올바른 회전이 됨. IMU 각속도를 수천 번 적분하는 VIO에서 쿼터니언이 자세 저장용으로 표준이 된 이유 중 하나다.</p>
+<pre><code>q = q / |q|           # 적분이나 합성을 여러 번 한 뒤 주기적으로</code></pre>
+
+  <h3>규약 지옥: 저장 순서와 곱셈 규약</h3>
+  <p>수학은 하나인데 숫자를 적는 순서가 라이브러리마다 다름. 실무에서 쿼터니언 버그의 대부분이 여기서 나온다.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>도구</th><th>순서</th><th>주의할 점</th></tr></thead>
+    <tbody>
+      <tr><td>Eigen <code>Quaterniond</code></td><td>생성자 (w, x, y, z), 메모리 (x, y, z, w)</td><td><code>coeffs()</code>는 x, y, z, w 순서로 돌려줌. 생성자와 반대</td></tr>
+      <tr><td>ROS <code>geometry_msgs/Quaternion</code></td><td>x, y, z, w</td><td>ROS 1은 기본값이 모두 0이라 w = 0인 잘못된 쿼터니언이 나가기 쉬움 (ROS 2는 w 기본값이 1)</td></tr>
+      <tr><td>TUM RGB-D 궤적 파일</td><td>tx ty tz qx qy qz qw</td><td>w가 맨 끝</td></tr>
+      <tr><td>scipy <code>Rotation.as_quat()</code></td><td>x, y, z, w</td><td>스칼라 먼저가 필요하면 옵션을 따로 줘야 함</td></tr>
+      <tr><td>Sophus, 『14강』 본문</td><td>수식은 (w, x, y, z)</td><td>코드에서는 Eigen을 그대로 따름</td></tr>
+    </tbody>
+  </table></div>
+  <p>여기에 곱셈 규약 문제가 하나 더 있음. 이 강의와 대부분의 로보틱스 라이브러리는 해밀턴(Hamilton) 규약(ij = k)을 쓰지만, 일부 항공우주 문헌과 MSCKF 계열 VIO 논문은 JPL 규약(ij = −k)을 씀. JPL 규약에서는 곱셈 순서가 반대로 보이므로, 논문 식을 코드로 옮길 때 어느 규약인지 먼저 확인하자. Solà의 「Quaternion kinematics for the error-state Kalman filter」가 두 규약을 나란히 비교해 둔 표준 참고 문헌이다.</p>
+  <div class="note warn"><b>현장에서 실제로 나는 버그:</b> ROS 메시지를 Eigen으로 옮기면서 <code>Eigen::Quaterniond q(msg.x, msg.y, msg.z, msg.w)</code>라고 쓰면 컴파일도 되고 에러도 나지 않음. 하지만 Eigen은 첫 인자를 w로 받으므로 전혀 다른 회전이 됨. yaw만 도는 평면 로봇은 x, y가 0이라 결과가 이상하다는 걸 금방 눈치채기 어려움. 연습문제 3번에서 직접 확인해 보자.</div>
+
+  <h2>6. 보간: slerp</h2>
+  <h3>왜 따로 배우나</h3>
+  <p>두 시각 사이의 자세가 필요한 일은 생각보다 많음. 카메라 프레임 시각에 맞춰 GPS나 모션 캡처 정답 궤적을 맞출 때, 롤링 셔터 카메라의 줄마다 다른 자세를 구할 때, 라이다 한 바퀴 동안 로봇이 움직인 만큼 점을 보정(deskew)할 때가 모두 자세 보간이다. 위치는 선형 보간이면 되지만, 회전은 방법을 잘못 고르면 엉뚱한 경로로 돈다.</p>
+  <ul>
+    <li><b>오일러각 보간</b>: 세 각을 따로 보간하면 실제 회전 경로가 비틀리고, ±180° 경계에서 반대 방향으로 빙 돌기도 함.</li>
+    <li><b>회전 행렬 보간</b>: 원소별로 섞으면 중간 행렬이 회전 행렬이 아님.</li>
+    <li><b>쿼터니언 선형 보간 후 정규화(nlerp)</b>: 항상 올바른 회전이 나오지만, 회전 속도가 일정하지 않음. 각도 차이가 작으면 충분히 쓸 만함.</li>
+  </ul>
+
+  <h3>slerp 공식</h3>
+  <p>단위 쿼터니언은 4차원 공간의 단위 구(3-구) 위의 점이다. 두 점을 잇는 가장 짧은 대원(great circle) 호를 따라 일정한 속도로 이동하는 것이 slerp(spherical linear interpolation)이다.</p>
+<pre><code>cosΩ = q0 · q1                          (4차원 내적)
+slerp(q0, q1, t) = sin((1 − t)Ω) / sinΩ · q0  +  sin(tΩ) / sinΩ · q1      (0 ≤ t ≤ 1)</code></pre>
+  <p>t = 0이면 q0, t = 1이면 q1이고, 중간에서는 실제 3D 회전 각도가 t에 정비례해서 변함. 구현할 때는 두 가지 처리가 필수다.</p>
+  <ol>
+    <li><b>최단 경로</b>: q0 · q1 &lt; 0이면 q1을 −q1로 바꿈. 같은 회전이지만 4차원에서 가까운 쪽을 골라야 3D에서도 짧은 쪽으로 돈다. 이걸 빠뜨리면 30°만 돌면 되는 보간이 330°를 돌아감.</li>
+    <li><b>작은 각도</b>: Ω가 아주 작으면 sinΩ로 나누는 것이 불안정하므로 nlerp로 대신함.</li>
+  </ol>
+  <p>축-각으로 보면 slerp는 "q0에서 q1까지의 상대 회전 q0* ⊗ q1을 축-각으로 바꾼 뒤, 같은 축으로 각도만 t배 해서 q0 뒤에 붙이는 것"과 같음. 3강에서 이 해석을 exp와 log로 다시 쓰게 됨.</p>
+
+  <h2>7. 표현 사이의 변환 한눈에 보기</h2>
+  <p>지금까지 나온 변환을 한곳에 모으면 이렇다. 어느 방향이든 한 번 거쳐 갈 수 있으니, 직접 구현할 때는 쿼터니언이나 회전 행렬을 중심에 두면 편함.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>변환</th><th>방법</th><th>조심할 곳</th></tr></thead>
+    <tbody>
+      <tr><td>오일러각 → R</td><td>Rz(ψ)·Ry(θ)·Rx(φ) (ZYX일 때)</td><td>순서와 기준 규약</td></tr>
+      <tr><td>R → 오일러각</td><td>asin, atan2로 원소를 읽음 (2절)</td><td>pitch ±90°에서 답이 정해지지 않음</td></tr>
+      <tr><td>축-각 → R</td><td>로드리게스 공식</td><td>없음</td></tr>
+      <tr><td>R → 축-각</td><td>대각합으로 θ, 반대칭 부분으로 n</td><td>θ ≈ 0, θ ≈ 180°</td></tr>
+      <tr><td>축-각 → q</td><td>(cos θ/2, sin θ/2 · n)</td><td>없음</td></tr>
+      <tr><td>q → 축-각</td><td>θ = 2·atan2(|v|, w), n = v/|v|</td><td>|v| ≈ 0</td></tr>
+      <tr><td>q → R</td><td>5절의 행렬 공식</td><td>정규화 안 된 q</td></tr>
+      <tr><td>R → q</td><td>셰퍼드 방법</td><td>대각합 공식만 쓰면 θ ≈ 180°에서 불안정</td></tr>
+      <tr><td>오일러각 → q</td><td>q<sub>z</sub>(ψ) ⊗ q<sub>y</sub>(θ) ⊗ q<sub>x</sub>(φ)</td><td>R과 같은 곱셈 순서</td></tr>
+    </tbody>
+  </table></div>
+
+  <h2>8. 어떤 표현을 언제 쓰나</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>상황</th><th>쓰는 표현</th><th>이유</th></tr></thead>
+    <tbody>
+      <tr><td>설정 파일, 화면 표시, 로그</td><td>오일러각 (도 단위)</td><td>사람이 읽고 고치기 쉬움</td></tr>
+      <tr><td>메시지, 궤적 파일, 키프레임 저장</td><td>쿼터니언</td><td>숫자 4개, 특이점 없음, 정규화가 쉬움</td></tr>
+      <tr><td>많은 점을 한꺼번에 변환</td><td>회전 행렬</td><td>점 하나당 곱셈이 가장 적음</td></tr>
+      <tr><td>최적화 변수의 업데이트</td><td>회전 벡터 (3강의 so(3))</td><td>제약 없는 숫자 3개</td></tr>
+      <tr><td>자세 보간</td><td>쿼터니언 slerp</td><td>최단 경로, 일정한 각속도</td></tr>
+      <tr><td>IMU 자세 적분</td><td>쿼터니언 (또는 SO(3))</td><td>짐벌 락 없음, 정규화로 오차 관리</td></tr>
+    </tbody>
+  </table></div>
+  <p>ORB-SLAM3도 이 분업을 그대로 따른다. 프레임과 키프레임의 pose는 Sophus의 SE3 형태로 들고(내부는 쿼터니언과 이동 벡터), 수많은 지도점을 투영할 때는 회전 행렬로 바꿔 곱하고, g2o 최적화에서는 6차원 벡터로 작은 변화를 업데이트하며, 결과 궤적은 TUM 형식의 쿼터니언으로 저장함.</p>
+
+  <h2>9. 손으로 풀어보는 예제</h2>
+  <p><b>상황</b>: 어떤 카메라의 자세가 ROS 규약 오일러각으로 roll = 90°, pitch = 0°, yaw = 90°로 주어졌음. 회전 행렬, 쿼터니언, 축-각을 모두 구하고 서로 맞는지 확인해 보자. 실험실의 <b>9절 예제 값</b>을 누르면 같은 자세가 나옴.</p>
+  <p><b>1단계, 회전 행렬</b>: pitch가 0이니 R = Rz(90°)·Rx(90°)이다.</p>
+<pre><code>Rz(90°) = [ 0 −1  0 ]    Rx(90°) = [ 1  0  0 ]    Rz·Rx = [ 0  0  1 ]
+          [ 1  0  0 ]              [ 0  0 −1 ]            [ 1  0  0 ]
+          [ 0  0  1 ]              [ 0  1  0 ]            [ 0  1  0 ]</code></pre>
+  <p>열을 읽어 보면 몸체 x축(앞)이 월드 y축을 향함. yaw 90°로 왼쪽을 보고 있으니 맞음. 4절 예제와 같은 행렬이라는 점도 눈여겨보자.</p>
+  <p><b>2단계, 쿼터니언</b>: q<sub>z</sub>(90°) = (c, 0, 0, c), q<sub>x</sub>(90°) = (c, c, 0, 0), c = √2/2. 5절의 곱셈 공식으로</p>
+<pre><code>q = q_z ⊗ q_x
+  스칼라부: c·c − (0, 0, c)·(c, 0, 0) = ½ − 0 = ½
+  벡터부:   c·(c, 0, 0) + c·(0, 0, c) + (0, 0, c) × (c, 0, 0)
+          = (½, 0, 0) + (0, 0, ½) + (0, ½, 0) = (½, ½, ½)
+
+q = (½, ½, ½, ½)</code></pre>
+  <p><b>3단계, 축-각</b>: w = cos(θ/2) = ½이므로 θ/2 = 60°, θ = 120°. 벡터부 (½, ½, ½)를 정규화하면 n = (1, 1, 1)/√3. 4절 예제와 같은 회전임을 확인할 수 있음.</p>
+  <p><b>4단계, 검산</b>: q를 5절의 행렬 공식에 넣어 보자. w = x = y = z = ½이므로 대각 원소는 1 − 2(¼ + ¼) = 0, (1, 3) 원소는 2(xz + wy) = 1, (2, 1) 원소는 2(xy + wz) = 1, (3, 2) 원소는 2(yz + wx) = 1, 나머지는 0이다. 1단계의 행렬과 같음. 마지막으로 행렬에서 오일러각을 꺼내 보면 yaw = atan2(r21, r11) = atan2(1, 0) = 90°, pitch = −asin(r31) = 0°, roll = atan2(r32, r33) = atan2(1, 0) = 90°로 처음 값이 돌아옴.</p>
+  <p>네 표현이 같은 회전을 서로 다른 말로 적은 것뿐이라는 점이 이 예제의 요점이다. 세 번 나눠 돌린 회전(오일러각)이 대각선 축 하나로 한 번 돈 회전(축-각)과 같다는 것은 그림만 봐서는 잘 떠오르지 않으니, 실험실에서 노란 축을 꼭 확인해 보자.</p>
+
+  <h2>10. 코드로 확인하기</h2>
+  <h3>Python (numpy, 직접 구현)</h3>
+<pre><code>import numpy as np
+
+def hat(a):
+    return np.array([[0, -a[2], a[1]],
+                     [a[2], 0, -a[0]],
+                     [-a[1], a[0], 0]])
+
+def rodrigues(n, th):                       # 4절
+    n = np.asarray(n, float) / np.linalg.norm(n)
+    return np.cos(th) * np.eye(3) + (1 - np.cos(th)) * np.outer(n, n) + np.sin(th) * hat(n)
+
+def qmul(q1, q2):                           # (w, x, y, z), 해밀턴 규약
+    w1, v1 = q1[0], np.asarray(q1[1:])
+    w2, v2 = q2[0], np.asarray(q2[1:])
+    return np.r_[w1 * w2 - v1 @ v2, w1 * v2 + w2 * v1 + np.cross(v1, v2)]
+
+def q_from_axis(n, th):
+    n = np.asarray(n, float) / np.linalg.norm(n)
+    return np.r_[np.cos(th / 2), np.sin(th / 2) * n]
+
+def q_to_R(q):
+    w, x, y, z = q / np.linalg.norm(q)
+    return np.array([[1 - 2*(y*y + z*z), 2*(x*y - w*z),     2*(x*z + w*y)],
+                     [2*(x*y + w*z),     1 - 2*(x*x + z*z), 2*(y*z - w*x)],
+                     [2*(x*z - w*y),     2*(y*z + w*x),     1 - 2*(x*x + y*y)]])
+
+def rotate(q, p):                           # p' = q ⊗ (0, p) ⊗ q*
+    qc = q * np.array([1, -1, -1, -1])
+    return qmul(qmul(q, np.r_[0, p]), qc)[1:]
+
+def slerp(q0, q1, t):
+    d = q0 @ q1
+    if d < 0:                               # 최단 경로
+        q1, d = -q1, -d
+    if d > 0.9995:                          # 작은 각도: nlerp
+        q = q0 + t * (q1 - q0)
+        return q / np.linalg.norm(q)
+    om = np.arccos(d)
+    return (np.sin((1 - t) * om) * q0 + np.sin(t * om) * q1) / np.sin(om)
+
+# 9절 예제: roll 90°, yaw 90°
+qz, qx = q_from_axis([0, 0, 1], np.pi / 2), q_from_axis([1, 0, 0], np.pi / 2)
+q = qmul(qz, qx)
+print(q)                                    # → [0.5 0.5 0.5 0.5]
+R = q_to_R(q)
+assert np.allclose(R, rodrigues([1, 1, 1], np.deg2rad(120)))
+assert np.allclose(rotate(q, [1, 0, 0]), R @ [1, 0, 0])
+assert np.allclose(q_to_R(-q), R)           # q와 −q는 같은 회전
+
+# 오일러각 복원
+yaw   = np.arctan2(R[1, 0], R[0, 0])
+pitch = -np.arcsin(R[2, 0])
+roll  = np.arctan2(R[2, 1], R[2, 2])
+print(np.rad2deg([roll, pitch, yaw]).round(6) + 0)   # → [90.  0. 90.]
+
+# slerp 중간점: 회전 각도가 정확히 절반인지 확인
+qm = slerp(np.array([1., 0, 0, 0]), q, 0.5)
+print(round(np.rad2deg(2 * np.arccos(qm[0])), 6))  # → 60.0</code></pre>
+  <h3>Python (scipy)</h3>
+  <p>실제 프로젝트에서는 scipy의 <code>Rotation</code>을 쓰면 위 함수들을 직접 짤 필요가 없음. 대문자 축 이름은 내재적(몸체 축), 소문자는 외재적(고정축)을 뜻함.</p>
+<pre><code>from scipy.spatial.transform import Rotation as Rot
+
+r = Rot.from_euler('ZYX', [90, 0, 90], degrees=True)   # yaw, pitch, roll 순서로 넣음
+print(r.as_quat())            # → [0.5 0.5 0.5 0.5]   (x, y, z, w 순서!)
+print(r.as_rotvec())          # → 약 [1.209 1.209 1.209]   = 120° · (1,1,1)/√3
+print(r.as_matrix().round(3))
+
+r2 = Rot.from_euler('xyz', [90, 0, 90], degrees=True)  # 외재적 x→y→z: 같은 회전
+print(r2.as_quat())           # → [0.5 0.5 0.5 0.5]</code></pre>
+  <h3>C++ (Eigen)</h3>
+<pre><code>#include &lt;Eigen/Geometry&gt;
+#include &lt;iostream&gt;
+
+int main() {
+  using namespace Eigen;
+  // ROS 규약 RPY → 쿼터니언: q = qz(yaw) ⊗ qy(pitch) ⊗ qx(roll)
+  double roll = M_PI / 2, pitch = 0, yaw = M_PI / 2;
+  Quaterniond q = AngleAxisd(yaw,   Vector3d::UnitZ())
+                * AngleAxisd(pitch, Vector3d::UnitY())
+                * AngleAxisd(roll,  Vector3d::UnitX());
+
+  std::cout &lt;&lt; q.w() &lt;&lt; " " &lt;&lt; q.vec().transpose() &lt;&lt; std::endl;   // 0.5  0.5 0.5 0.5
+  std::cout &lt;&lt; q.coeffs().transpose() &lt;&lt; std::endl;                // x y z w 순서
+
+  AngleAxisd aa(q);
+  std::cout &lt;&lt; aa.angle() * 180 / M_PI &lt;&lt; "  " &lt;&lt; aa.axis().transpose() &lt;&lt; std::endl;  // 120  0.577...
+
+  Matrix3d R = q.toRotationMatrix();
+  Vector3d p = q * Vector3d(1, 0, 0);       // 내부적으로 q p q*
+  Quaterniond qm = Quaterniond::Identity().slerp(0.5, q);
+
+  Quaterniond bad(0.0, 0.0, 0.7071, 0.7071); // (w, x, y, z)로 읽힘! 5절의 함정
+}</code></pre>
+  <div class="note"><b>Eigen 함정:</b> <code>R.eulerAngles(2, 1, 0)</code>은 ZYX 순서의 세 각을 돌려주지만, Eigen 3.4에서는 첫 각도를 [0, π] 범위로 돌려줌. 그래서 yaw가 −90°인 자세를 넣으면 yaw 90°에 pitch와 roll이 뒤집힌 "같은 회전의 다른 해"가 나올 수 있음(2절). yaw만 필요하면 <code>atan2(R(1,0), R(0,0))</code>을 직접 쓰는 편이 안전함.</div>
+  <h3>ROS 2 (Python)</h3>
+<pre><code>import math
+from geometry_msgs.msg import Quaternion
+
+def yaw_to_quat(yaw):                       # 평면 로봇: z축 회전만
+    q = Quaternion()
+    q.z, q.w = math.sin(yaw / 2), math.cos(yaw / 2)
+    return q                                # x, y는 기본값 0
+
+def quat_to_yaw(q):                         # 2절 공식을 쿼터니언으로 쓴 것
+    return math.atan2(2 * (q.w * q.z + q.x * q.y),
+                      1 - 2 * (q.y * q.y + q.z * q.z))</code></pre>
+
+  <h2>11. 디버깅 체크리스트</h2>
+  <p>회전 버그도 좌표 변환 버그처럼 에러 메시지 없이 틀린 값만 낸다. 증상별로 먼저 의심할 것은 다음과 같음.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>증상</th><th>의심할 것</th></tr></thead>
+    <tbody>
+      <tr><td>평면에서는 맞는데 기울면 틀림</td><td>오일러각 순서나 고정축/몸체축 규약이 다름</td></tr>
+      <tr><td>자세가 전혀 엉뚱함, 특히 w가 0 근처</td><td>쿼터니언 저장 순서 (w 먼저 / w 나중) 혼동</td></tr>
+      <tr><td>rviz에서 화살표가 사라지거나 경고가 뜸</td><td>정규화 안 된 쿼터니언, 또는 (ROS 1) 모두 0인 기본값</td></tr>
+      <tr><td>보간 중 로봇이 반대쪽으로 크게 돎</td><td>slerp 전에 내적 부호를 확인 안 함, 또는 각도 wrap 누락</td></tr>
+      <tr><td>yaw가 ±180° 근처에서 튐</td><td>각도 차이를 감싸지 않음</td></tr>
+      <tr><td>드론이 수직으로 설 때 필터가 발산함</td><td>오일러각으로 상태를 둔 필터의 짐벌 락</td></tr>
+      <tr><td>회전 방향만 반대로 나옴</td><td>R과 Rᵀ, q와 q* 혼동, 또는 해밀턴/JPL 규약 차이</td></tr>
+      <tr><td>같은 자세인데 비교가 실패함</td><td>q와 −q를 다르다고 판단함</td></tr>
+    </tbody>
+  </table></div>
+
+  <h2>12. 핵심 정리</h2>
+  <ol class="sum">
+    <li>회전 표현은 용도별로 나눠 씀. 사람에게는 오일러각, 저장과 보간에는 쿼터니언, 점 변환에는 행렬, 최적화에는 회전 벡터</li>
+    <li>오일러각은 순서와 기준 규약이 함께 있어야 의미가 있음. ROS RPY는 R = Rz(yaw)·Ry(pitch)·Rx(roll)</li>
+    <li>내재적 ZYX와 외재적 XYZ는 같은 회전</li>
+    <li>짐벌 락은 pitch ±90°에서 roll과 yaw가 φ ∓ ψ 하나로 합쳐지는 현상. 자세가 아니라 좌표가 고장 남</li>
+    <li>모든 회전은 축 하나 기준의 한 번 회전. 회전 벡터 θn은 제약 없는 숫자 3개</li>
+    <li>로드리게스 공식: R = cosθ I + (1 − cosθ) n nᵀ + sinθ n<sup>∧</sup></li>
+    <li>단위 쿼터니언 q = (cos θ/2, sin θ/2 · n), 점 회전은 q ⊗ p ⊗ q*, 합성은 곱, 역회전은 켤레</li>
+    <li>q와 −q는 같은 회전. 비교와 보간 전에 부호를 맞춤</li>
+    <li>slerp는 4차원 단위 구 위의 최단 호를 따라 일정한 각속도로 보간함</li>
+    <li>저장 순서가 라이브러리마다 다름. Eigen 생성자는 w 먼저, ROS·TUM·scipy는 w 나중</li>
+  </ol>
+
+  <h2>13. 더 읽을거리</h2>
+  <ul>
+    <li>『Visual SLAM 14강』(Gao Xiang) 3장의 회전 벡터, 오일러각, 쿼터니언 부분: 이 강의와 표기가 같아서 바로 이어 읽기 좋음.</li>
+    <li>Joan Solà, 「Quaternion kinematics for the error-state Kalman filter」: 쿼터니언의 모든 공식과 해밀턴/JPL 규약 비교가 정리된 문서. VIO를 공부할 때 다시 보게 됨.</li>
+    <li>Barfoot, 『State Estimation for Robotics』 6장: 회전의 여러 표현과 그 사이의 관계를 엄밀하게 다룬다.</li>
+    <li>Malcolm D. Shuster, 「A Survey of Attitude Representations」: 자세 표현을 총정리한 고전 논문.</li>
+    <li>ROS REP 103: roll, pitch, yaw의 정의 원문을 볼 수 있음.</li>
+  </ul>
+  <p><b>다음 강 예고</b>: 회전 행렬의 집합 SO(3)와 강체 변환의 집합 SE(3)는 더하기가 안 되는 "휘어진" 공간이다. 이번 강의의 회전 벡터가 그 공간의 접선 방향(리 대수)이라는 사실, 그리고 exp와 log로 둘을 오가는 방법을 다룬다. 최적화에서 pose를 어떻게 "조금 고치는지"가 3강의 주제다.</p>
+
+  <h2>연습문제</h2>
+  <p>답을 아래 칸에 적어 두자. 적은 답은 이 브라우저에 저장되고, <b>답안 전체 복사</b>를 누르면 모든 답을 한 번에 복사할 수 있음. 해설은 3강이 열릴 때 이 페이지에 함께 추가됨. 1~4번은 필수, 5번은 도전 문제다.</p>
+  <div class="ex"><h4>문제 1 · 개념</h4><p>ROS 규약 오일러각 (roll, pitch, yaw) = (10°, 90°, 30°)인 자세와 (40°, 90°, 60°)인 자세는 같은가, 다른가? 행렬을 곱하지 말고 3절의 결과만으로 판단하고, 그 이유를 짐벌 락과 연결해 설명해 보자. 실험실로 확인해도 좋음.</p><label for="a1">내 답</label><textarea id="a1"></textarea></div>
+  <div class="ex"><h4>문제 2 · 계산</h4><p>z축 기준 60° 회전을 쿼터니언 (w, x, y, z)로 적고, p' = q ⊗ (0, p) ⊗ q*로 점 p = (2, 0, 0)을 직접 돌려 보자. 결과를 1강의 Rz(60°)로 계산한 값과 비교하자.</p><label for="a2">내 답</label><textarea id="a2"></textarea></div>
+  <div class="ex"><h4>문제 3 · ROS 연결</h4><p>어떤 노드가 받은 <code>geometry_msgs/Quaternion</code>이 x = 0, y = 0, z = 0.7071, w = 0.7071이다. (1) 이 자세의 yaw는 몇 도인가? (2) 이 값을 <code>Eigen::Quaterniond q(msg.x, msg.y, msg.z, msg.w)</code>로 옮기면 Eigen은 어떤 회전(축과 각도)으로 받아들이는가?</p><label for="a3">내 답</label><textarea id="a3"></textarea></div>
+  <div class="ex"><h4>문제 4 · 함정</h4><p>로봇의 yaw 측정값 두 개가 170°와 −170°이다. 두 값을 그냥 평균 내면 왜 틀리는지 설명하고, 올바른 평균을 구하는 방법을 두 가지 제시해 보자. 하나는 각도 차이를 감싸는 방법, 하나는 쿼터니언(또는 단위벡터)을 쓰는 방법으로.</p><label for="a4">내 답</label><textarea id="a4"></textarea></div>
+  <div class="ex"><h4>문제 5 · 도전</h4><p>q와 −q가 같은 점 회전 결과를 낸다는 것을 p' = q ⊗ p ⊗ q* 식으로 보여 보자. 그리고 q0 = (1, 0, 0, 0)과 q1 = −(cos 15°, 0, 0, sin 15°)를 내적 부호 확인 없이 slerp하면 실제 3D에서 어느 쪽으로 몇 도를 도는지 설명해 보자.</p><label for="a5">내 답</label><textarea id="a5"></textarea></div>
+  <div class="bar"><button class="btn pri" id="copyAns" type="button">답안 전체 복사</button><label class="done"><input type="checkbox" id="doneChk"> 이 강의 완료로 표시</label><span class="flash" id="ansMsg"></span></div>
+
+  <nav class="pn" id="pn" aria-label="이전 다음 강의"></nav>
+</article>
+<aside class="toc" id="toc" aria-label="목차"></aside>
+</div>
+
+<footer class="band foot"><div class="in"><span>Visual SLAM 강의노트 · 진도와 답안은 이 브라우저에만 저장됨.</span><a href="../index.html">홈으로</a></div></footer>
+
+<script src="../assets/app.js"></script>
+<script src="../assets/lesson-02.js"></script>
+<script>{ window.SLAM.lessonPage(2); }</script>
+</body>
+</html>
