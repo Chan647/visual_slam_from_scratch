@@ -1,0 +1,562 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3강 리 군과 리 대수 · Visual SLAM 강의노트</title>
+<meta name="claude:search" content="Visual SLAM 강의노트 3강. 리 군과 리 대수 SO(3), SE(3), exp와 log 사상, BCH 공식, 왼쪽·오른쪽 섭동 모델과 pose 최적화를 다루는 한국어 강의 페이지. SE(2) 지수 사상 궤적을 그려 보는 실험실, 예제 풀이, numpy 가우스-뉴턴 코드, 연습문제가 있음.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;700&family=Noto+Sans+KR:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-root="../">
+<header class="top"><div class="top-in">
+  <a class="logo" href="../index.html"><i></i>Visual SLAM 강의노트</a>
+  <nav class="menu" aria-label="주 메뉴"><a href="../index.html">홈</a><a href="../index.html#curriculum">커리큘럼</a><a href="../index.html#how">공부 방법</a><a href="lesson-01.html">1강</a><a href="lesson-02.html">2강</a><a href="lesson-03.html" aria-current="page">3강</a></nav>
+</div></header>
+
+<div class="doc">
+<article>
+  <p class="crumb"><a href="../index.html#curriculum">커리큘럼</a> › 파트 1 · 수학 기초 › 3강</p>
+  <h1>리 군과 리 대수: SO(3), SE(3)</h1>
+  <p class="lede">2강까지 회전과 pose를 "적는" 방법을 배웠음. 이 강의는 그것을 "고치는" 방법을 다룬다. SLAM은 결국 pose를 조금씩 고쳐 가며 오차를 줄이는 최적화 문제인데, 회전 행렬과 강체 변환은 더하기가 안 되는 공간에 살고 있음. 리 군과 리 대수는 이 휘어진 공간에서 미분하고, 작은 변화를 숫자 6개로 적고, 다시 pose로 돌려놓는 방법을 알려 줌. 앞으로 나올 PnP, 번들 조정, 포즈 그래프, VIO의 야코비안이 모두 이 강의의 식 위에 서 있다.</p>
+
+  <div class="goal">
+    <div><b>이 강의를 마치면</b><ul>
+      <li>군의 네 조건으로 SO(3)와 SE(3)가 군인지 확인함</li>
+      <li>so(3)와 se(3)의 원소를 3차원, 6차원 벡터로 적음</li>
+      <li>exp와 log로 리 군과 리 대수를 오감</li>
+      <li>SO(3)의 exp가 로드리게스 공식과 같다는 것을 급수로 보임</li>
+      <li>SE(3)의 exp에서 이동 부분이 ρ가 아니라 Jρ인 이유를 설명함</li>
+      <li>왼쪽 섭동, 오른쪽 섭동으로 R·p와 T·p의 야코비안을 유도함</li>
+      <li>가우스-뉴턴 한 스텝에서 pose를 업데이트하는 과정을 코드로 확인함</li>
+    </ul></div>
+    <div><b>준비물</b><p>1강의 동차 변환과 첨자 규칙, 2강의 회전 벡터, hat 연산자, 로드리게스 공식. 테일러 급수(e<sup>x</sup>, sin, cos)를 대략 기억하고 있으면 충분함.</p><b>예상 시간</b><p>읽기 2시간 30분, 예제와 코드 1시간 30분, 연습문제 1시간</p></div>
+  </div>
+
+  <div class="lab">
+    <div class="fig" role="img" aria-label="se(2)의 벡터 ξ를 지수 사상으로 보냈을 때 로봇이 그리는 궤적과 최종 자세를 보여주는 평면 그림"><svg id="svg3"></svg></div>
+    <div class="panel">
+      <div class="res"><b>최종 자세 T (x, y, θ)</b><span class="big" id="tout"></span></div>
+      <div class="ctl"><label for="rx">ρ<sub>x</sub> (몸체 앞 방향) <output id="rxo"></output></label><input type="range" id="rx" min="-3" max="3" step="0.01" value="1.5"></div>
+      <div class="ctl"><label for="ry">ρ<sub>y</sub> (몸체 왼쪽 방향) <output id="ryo"></output></label><input type="range" id="ry" min="-3" max="3" step="0.01" value="0"></div>
+      <div class="ctl"><label for="th">θ (회전) <output id="tho"></output></label><input type="range" id="th" min="-360" max="360" step="5" value="90"></div>
+      <div class="bar" role="group" aria-label="exp를 적용하는 방식" style="margin-top:0"><button class="btn" id="m0" type="button" aria-pressed="true">exp(ξ^)</button><button class="btn" id="mL" type="button" aria-pressed="false">exp(ξ^)·T₀</button><button class="btn" id="mR" type="button" aria-pressed="false">T₀·exp(ξ^)</button></div>
+      <p class="flash" id="modeMsg" style="margin:0"></p>
+      <div class="bar" style="margin-top:0"><button class="btn" id="ex3" type="button">10절 예제 값</button><button class="btn" id="st3" type="button">회전 없이</button><button class="btn" id="reset3" type="button">처음으로</button></div>
+    </div>
+  </div>
+  <div class="mats" id="mats3"></div>
+  <p class="cap">실험실: 평면에서 움직이는 로봇의 SE(2)로 지수 사상을 직접 움직여 본다. 세 슬라이더가 리 대수의 벡터 ξ = (ρ<sub>x</sub>, ρ<sub>y</sub>, θ)이고, 노란 선은 exp(sξ<sup>∧</sup>)를 s = 0에서 1까지 그린 궤적, 굵은 축이 최종 자세 T, 흐린 축은 s = 0.25, 0.5, 0.75의 중간 자세를 뜻함. 축 색은 x 빨강, y 초록이다. 회색 점선 자세는 ρ를 그대로 이동량으로 쓴 경우로, θ를 0에서 벗어나게 하면 둘이 어긋나는 모습을 볼 수 있음. 아래 세 버튼으로 같은 ξ를 원점, 왼쪽, 오른쪽에 곱했을 때의 차이도 비교하자(8절).</p>
+
+  <h2>1. 왜 리 군을 배우나</h2>
+  <h3>최적화가 pose에게 바라는 것</h3>
+  <p>5강에서 자세히 다루겠지만, SLAM의 최적화는 거의 다 같은 모양을 하고 있음. 지금 추정한 pose로 예측한 값과 실제 측정값의 차이(잔차)를 구하고, pose를 어느 방향으로 얼마나 고치면 잔차가 줄어드는지 미분으로 구한 뒤, 그만큼 고치는 일을 반복함. 변수가 보통의 숫자 x라면 이 과정은 다음처럼 단순함.</p>
+<pre><code>잔차 r(x)  →  미분 ∂r/∂x  →  변화량 Δx 계산  →  x ← x + Δx  →  반복</code></pre>
+  <p>그런데 변수가 회전 행렬 R이면 두 곳에서 막힌다.</p>
+  <ul>
+    <li><b>미분</b>: ∂r/∂R을 구하려면 R의 원소 9개를 각각 조금씩 움직여야 함. 하지만 원소 하나만 움직인 행렬은 더 이상 회전 행렬이 아니므로, 그런 방향으로 미분하는 것 자체가 의미가 없음.</li>
+    <li><b>업데이트</b>: R + ΔR은 회전 행렬이 아님. 두 회전 행렬을 더하면 RᵀR = I도, det R = 1도 깨짐. 예를 들어 I + I = 2I는 행렬식이 8이다.</li>
+  </ul>
+  <p>2강에서 본 표현들로는 이 문제가 완전히 풀리지 않음. 오일러각은 숫자 3개라 더하기는 되지만 짐벌 락 근처에서 미분이 망가짐. 쿼터니언은 특이점이 없지만 숫자 4개에 |q| = 1이라는 제약이 붙어 있어서, 4개를 자유롭게 고친 뒤 정규화하면 최적화가 쓸데없는 방향(크기 방향)까지 움직이게 됨. 회전 벡터는 제약 없는 숫자 3개이지만, 2강에서 본 것처럼 회전 벡터끼리 더한 것은 두 회전을 이어 붙인 것과 같지 않음.</p>
+
+  <h3>휘어진 공간과 평평한 접선</h3>
+  <p>이 문제를 푸는 아이디어는 지구 위에서 길을 찾는 것과 비슷함. 지구 표면은 휘어진 공간이라 "북쪽으로 1 km, 동쪽으로 1 km"를 좌표에 그냥 더하면 극 근처에서 엉터리가 나옴. 하지만 지금 서 있는 곳 근처만 보면 땅이 평평한 종이처럼 보이고, 그 종이 위에서는 더하기와 미분이 자유로움. 그래서 이렇게 한다.</p>
+  <ol>
+    <li>지금 서 있는 점에서 평평한 종이(접선 공간)를 한 장 댄다.</li>
+    <li>종이 위에서 "어느 방향으로 얼마나" 갈지 보통의 벡터로 계산한다.</li>
+    <li>그 벡터만큼 표면을 따라 걸어간다.</li>
+  </ol>
+  <p>회전과 pose에 이 아이디어를 그대로 적용한 것이 리 군과 리 대수다. 회전 행렬 전체의 집합 SO(3)가 휘어진 지구 표면이고, 항등 회전 I에 댄 평평한 종이가 리 대수 so(3)이며, 종이 위의 벡터를 표면 위의 점으로 옮기는 "걸어가기"가 지수 사상 exp다. 2강의 회전 벡터가 바로 이 종이 위의 벡터였음.</p>
+  <div class="note"><b>미리 보는 결론:</b> 최적화에서는 pose 자체를 숫자 3개나 6개로 바꿔 들고 다니지 않음. pose는 행렬이나 쿼터니언 그대로 들고, 매 반복마다 "지금 pose 근처의 작은 변화"만 리 대수의 벡터 δ로 적음. 미분도 δ로 하고, 업데이트도 T ← exp(δ<sup>∧</sup>)·T처럼 곱셈으로 함. 이것이 이 강의의 마지막 목적지인 섭동 모델이다.</div>
+
+  <h2>2. 군과 리 군</h2>
+  <h3>군의 네 조건</h3>
+  <p>군(group)은 원소들의 집합 G와 그 위의 연산 하나(여기서는 ·로 씀)를 묶은 것이다. 다음 네 조건을 만족해야 군이라고 부른다.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>조건</th><th>식</th><th>뜻</th></tr></thead>
+    <tbody>
+      <tr><td>닫힘</td><td>a, b ∈ G이면 a·b ∈ G</td><td>연산 결과가 집합 밖으로 나가지 않음</td></tr>
+      <tr><td>결합법칙</td><td>(a·b)·c = a·(b·c)</td><td>괄호를 어디에 쳐도 결과가 같음</td></tr>
+      <tr><td>항등원</td><td>e·a = a·e = a인 e가 있음</td><td>아무것도 하지 않는 원소</td></tr>
+      <tr><td>역원</td><td>a·a⁻¹ = a⁻¹·a = e인 a⁻¹가 있음</td><td>모든 원소를 되돌릴 수 있음</td></tr>
+    </tbody>
+  </table></div>
+  <p>교환법칙(a·b = b·a)은 조건에 없음. 1강에서 본 것처럼 회전은 순서를 바꾸면 결과가 달라지는데, 그래도 군이 되는 데는 아무 문제가 없음.</p>
+
+  <h3>SO(3)와 SE(3)는 행렬 곱셈에 대해 군이다</h3>
+  <p>1강에서 이름만 붙여 두었던 두 집합을 다시 적으면 다음과 같음.</p>
+<pre><code>SO(3) = { R ∈ ℝ³ˣ³ | RᵀR = I,  det R = 1 }
+
+SE(3) = { T = [ R  t ]  ∈ ℝ⁴ˣ⁴ | R ∈ SO(3),  t ∈ ℝ³ }
+              [ 0ᵀ 1 ]</code></pre>
+  <p>SO(3)가 행렬 곱셈에 대해 군인지 네 조건을 하나씩 확인해 보자.</p>
+  <ul>
+    <li><b>닫힘</b>: (R<sub>1</sub>R<sub>2</sub>)ᵀ(R<sub>1</sub>R<sub>2</sub>) = R<sub>2</sub>ᵀR<sub>1</sub>ᵀR<sub>1</sub>R<sub>2</sub> = R<sub>2</sub>ᵀR<sub>2</sub> = I, det(R<sub>1</sub>R<sub>2</sub>) = 1·1 = 1. 두 회전을 이어 붙여도 회전이다.</li>
+    <li><b>결합법칙</b>: 행렬 곱셈은 원래 결합법칙이 성립함.</li>
+    <li><b>항등원</b>: I는 회전 행렬이고, 아무것도 돌리지 않음.</li>
+    <li><b>역원</b>: Rᵀ도 회전 행렬이고 RᵀR = I. 1강에서 본 "역행렬 = 전치"다.</li>
+  </ul>
+  <p>SE(3)도 같은 방식으로 확인됨. 두 변환의 곱은 [R<sub>1</sub>R<sub>2</sub>, R<sub>1</sub>t<sub>2</sub> + t<sub>1</sub>]로 다시 같은 꼴이고, 역원은 1강 8절의 [Rᵀ, −Rᵀt]다.</p>
+  <p>반면 덧셈에 대해서는 둘 다 군이 아님. 덧셈의 항등원은 영행렬인데 영행렬은 회전 행렬이 아니고, 1절에서 본 것처럼 두 회전 행렬의 합은 회전 행렬이 아님. "회전은 곱해서 이어 붙이는 것이지, 더하는 것이 아니다"가 이 강의 전체를 관통하는 한 줄이다.</p>
+
+  <h3>리 군</h3>
+  <p>SO(3)는 군이면서 동시에 매끄러운 곡면(다양체, manifold)이기도 함. 회전을 조금씩 연속적으로 바꿀 수 있고, 그 변화가 부드러워서 미분을 생각할 수 있음. 이처럼 군이면서 매끄러운 다양체인 것을 <b>리 군</b>(Lie group)이라고 부른다. 소푸스 리(Sophus Lie)라는 수학자의 이름에서 왔고, 이 분야의 대표 C++ 라이브러리 이름이 Sophus인 것도 여기서 따왔음.</p>
+  <p>SLAM에서 만나는 리 군은 몇 개 되지 않음.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>리 군</th><th>원소</th><th>자유도</th><th>쓰이는 곳</th></tr></thead>
+    <tbody>
+      <tr><td>SO(2)</td><td>2×2 회전 행렬</td><td>1</td><td>평면 로봇의 방향</td></tr>
+      <tr><td>SE(2)</td><td>3×3 평면 강체 변환</td><td>3</td><td>AMR의 (x, y, θ), 2D 포즈 그래프, 2D 라이다 SLAM</td></tr>
+      <tr><td>SO(3)</td><td>3×3 회전 행렬</td><td>3</td><td>카메라, IMU의 자세</td></tr>
+      <tr><td>SE(3)</td><td>4×4 강체 변환</td><td>6</td><td>Visual SLAM의 카메라 pose 전반</td></tr>
+      <tr><td>Sim(3)</td><td>스케일까지 포함한 4×4 변환</td><td>7</td><td>단안 카메라 루프 클로저의 스케일 보정(13강)</td></tr>
+    </tbody>
+  </table></div>
+  <p>단위 쿼터니언의 집합도 곱셈에 대해 리 군이고, SO(3)와 거의 같은 구조를 가짐(q와 −q가 같은 회전이라는 2강의 이중 피복만 다름). 그래서 쿼터니언으로 자세를 들고 있어도 이 강의의 내용이 그대로 적용됨.</p>
+
+  <h2>3. 리 대수 so(3)</h2>
+  <h3>RRᵀ = I를 미분하면</h3>
+  <p>회전 행렬이 시간에 따라 부드럽게 변한다고 하자. 카메라가 계속 돌고 있는 상황이다. 언제나 R(t)R(t)ᵀ = I가 성립하므로 양변을 t로 미분하면</p>
+<pre><code>Ṙ(t)R(t)ᵀ + R(t)Ṙ(t)ᵀ = 0
+Ṙ(t)R(t)ᵀ = −( Ṙ(t)R(t)ᵀ )ᵀ</code></pre>
+  <p>행렬 A = ṘRᵀ가 Aᵀ = −A를 만족한다는 뜻이고, 이건 2강 4절의 반대칭 행렬이다. 반대칭 행렬은 숫자 3개로 정해지고 언제나 어떤 벡터의 hat으로 쓸 수 있으므로, 그 벡터를 φ(t)라고 하면</p>
+<pre><code>Ṙ(t)R(t)ᵀ = φ(t)^      →      Ṙ(t) = φ(t)^ · R(t)</code></pre>
+  <p>회전 행렬의 시간 미분은 "어떤 반대칭 행렬 × 자기 자신"의 꼴이라는 결과다. 이제 t = 0에서 R(0) = I이고, 그 근처에서 φ가 상수 φ<sub>0</sub>라고 하자. 미분방정식 Ṙ = φ<sub>0</sub><sup>∧</sup>R은 스칼라 미분방정식 ẋ = ax의 해가 x = e<sup>at</sup>인 것과 같은 꼴이라, 해도 같은 모양으로 나옴.</p>
+<pre><code>R(t) = exp( φ0^ · t )</code></pre>
+  <p>여기서 exp는 행렬의 지수 함수이고 4절에서 자세히 다룬다. 중요한 건 두 가지다. 회전 행렬은 반대칭 행렬의 exp로 만들어진다는 것, 그리고 그 반대칭 행렬은 숫자 3개짜리 벡터 φ로 적힌다는 것이다.</p>
+
+  <h3>so(3)의 정의</h3>
+  <p>3×3 반대칭 행렬 전체, 또는 그와 같은 것인 3차원 벡터 전체를 SO(3)의 <b>리 대수</b>(Lie algebra)라 하고 소문자로 so(3)라 적음.</p>
+<pre><code>so(3) = { φ^ ∈ ℝ³ˣ³ | φ ∈ ℝ³ }
+
+φ^ = [  0   −φ3   φ2 ]        (φ^)∨ = φ
+     [  φ3   0   −φ1 ]
+     [ −φ2   φ1   0  ]</code></pre>
+  <p>∧(hat)는 벡터를 반대칭 행렬로, ∨(vee)는 반대칭 행렬을 벡터로 바꾸는 연산이다. 책마다 φ<sup>∧</sup> 대신 [φ]<sub>×</sub>, ⌊φ⌋, φ×로 적기도 하니 기호가 달라도 같은 것이라고 생각하면 됨. 앞으로는 행렬과 벡터를 굳이 구분하지 않고 "so(3)의 원소 φ"라고 부르는 경우가 많음.</p>
+  <p>so(3)는 보통의 벡터 공간이라 더하기, 빼기, 실수배가 자유로움. 이것이 SO(3)와 결정적으로 다른 점이다. 수학적으로 리 대수에는 리 괄호(Lie bracket)라는 연산이 하나 더 붙어 있음.</p>
+<pre><code>[A, B] = AB − BA          (so(3)에서는 [φ1^, φ2^] = (φ1 × φ2)^)</code></pre>
+  <p>리 괄호는 "두 회전의 순서를 바꾸면 얼마나 달라지는가"를 재는 양이다. 같은 축의 두 회전은 외적이 0이라 괄호도 0이고, 실제로 순서를 바꿔도 결과가 같음. 7절의 BCH 공식에서 다시 나온다.</p>
+
+  <h3>물리적 의미: 각속도</h3>
+  <p>Ṙ = φ<sup>∧</sup>R의 φ는 사실 각속도다. 점 p<sub>b</sub>가 몸체에 붙어 있다면 월드에서 본 위치는 p<sub>w</sub> = R p<sub>b</sub>이고, 미분하면</p>
+<pre><code>ṗw = Ṙ pb = φ^ R pb = φ^ pw = φ × pw</code></pre>
+  <p>고등학교 물리의 v = ω × r 그대로다. 즉 φ는 월드 좌표로 적은 각속도 ω<sub>w</sub>이고, 2강의 회전 벡터 θn은 "축 n 둘레로 각속도 θ [rad/s]로 1초 동안 돈 결과"로 읽을 수 있음. 자이로가 재는 것은 몸체 좌표의 각속도 ω<sub>b</sub>인데, 이쪽은 Ṙ = R ω<sub>b</sub><sup>∧</sup>처럼 오른쪽에 붙음. 왼쪽과 오른쪽의 차이는 8절의 왼쪽 섭동, 오른쪽 섭동과 정확히 같은 이야기다.</p>
+
+  <h2>4. 지수 사상과 로그 사상: SO(3)</h2>
+  <h3>행렬 지수</h3>
+  <p>실수의 지수 함수는 테일러 급수로 정의됨. 행렬도 거듭제곱과 덧셈이 되므로 같은 급수를 그대로 쓸 수 있음.</p>
+<pre><code>e^x      = 1 + x + x²/2! + x³/3! + …
+exp(A)   = I + A + A²/2! + A³/3! + …        (A는 정사각 행렬)</code></pre>
+  <p>이 급수는 어떤 정사각 행렬에 대해서도 수렴함. so(3)의 원소 φ<sup>∧</sup>를 넣으면 SO(3)의 원소가 나오는데, 이 대응을 <b>지수 사상</b>(exponential map)이라 한다.</p>
+<pre><code>exp : so(3) → SO(3),    φ ↦ exp(φ^)</code></pre>
+
+  <h3>급수가 로드리게스 공식이 되는 과정</h3>
+  <p>무한 급수를 매번 계산할 수는 없으니 닫힌 형태로 정리해 보자. φ = θa로 쓰자. θ = |φ|는 각도, a는 단위 회전축이다. 단위벡터의 hat에는 다음 두 성질이 있음.</p>
+<pre><code>(a^)² = a aᵀ − I          ← 2강 4절의 n nᵀ = I + (n^)²와 같은 식
+(a^)³ = −a^               ← 위 식에 a^를 한 번 더 곱하고 a^a = a × a = 0을 쓰면 나옴</code></pre>
+  <p>세제곱이 다시 a<sup>∧</sup>로 돌아오므로, 급수의 모든 항이 I, a<sup>∧</sup>, (a<sup>∧</sup>)² 셋 중 하나로 정리됨. (a<sup>∧</sup>)⁴ = −(a<sup>∧</sup>)², (a<sup>∧</sup>)⁵ = a<sup>∧</sup>처럼 부호만 바뀌며 돌아감.</p>
+<pre><code>exp(θa^) = I + θa^ + θ²/2!(a^)² + θ³/3!(a^)³ + θ⁴/4!(a^)⁴ + …
+         = I + (θ − θ³/3! + θ⁵/5! − …) a^ + (θ²/2! − θ⁴/4! + …) (a^)²
+         = I + sinθ · a^ + (1 − cosθ) · (a^)²</code></pre>
+  <p>괄호 안의 두 급수는 각각 sin θ와 1 − cos θ의 테일러 급수다. 결과는 2강 4절의 로드리게스 공식 두 번째 형태와 글자 하나 다르지 않음. (a<sup>∧</sup>)² = a aᵀ − I를 다시 넣으면 첫 번째 형태도 나옴.</p>
+<pre><code>exp(φ^) = cosθ · I + (1 − cosθ) · a aᵀ + sinθ · a^</code></pre>
+  <p>2강에서 기하학으로 유도한 공식이 지수 사상과 같다는 결과다. 그래서 회전 벡터 φ를 회전 행렬로 바꾸는 일과 so(3)의 원소에 exp를 취하는 일은 같은 계산이고, 2강 8절의 표에서 "최적화 업데이트에는 회전 벡터(so(3))"라고 적어 둔 이유도 여기에 있음.</p>
+
+  <h3>로그 사상</h3>
+  <p>반대 방향, 회전 행렬에서 so(3)로 가는 것을 <b>로그 사상</b>(logarithmic map)이라 한다. 행렬 로그를 급수로 계산할 수도 있지만, 2강 4절에서 이미 축-각을 꺼내는 방법을 배웠으니 그대로 쓰면 됨.</p>
+<pre><code>θ = arccos( (tr R − 1) / 2 )
+φ = log(R)∨ = θ / (2 sinθ) · (R − Rᵀ)∨</code></pre>
+  <p>R − Rᵀ = 2 sinθ · a<sup>∧</sup>이므로 (R − Rᵀ)<sup>∨</sup>/(2 sinθ)가 a이고, θ를 곱하면 회전 벡터가 됨. 2강에서 본 대로 θ ≈ 0과 θ ≈ π에서는 따로 처리해야 함. θ가 아주 작으면 θ/sinθ ≈ 1이라 φ ≈ (R − Rᵀ)<sup>∨</sup>/2로 바로 계산하면 된다.</p>
+
+  <h3>exp는 일대일이 아님</h3>
+  <p>φ = θa와 φ' = (θ + 2π)a는 같은 회전 행렬을 만든다. 한 바퀴 더 돈 것뿐이기 때문이다. 즉 exp는 so(3) 전체에서 SO(3) 전체로 가는 대응(전사)이지만 일대일은 아님. 그래서 log는 답 하나를 골라야 하고, 관례로 θ ∈ [0, π]인 것을 돌려줌. 실무에서 신경 쓸 일은 많지 않지만, 큰 회전을 리 대수에서 다룰 때는 이 점 때문에 "log를 취했더니 각도가 갑자기 반대쪽으로 튀었다"는 일이 생길 수 있음. 2강에서 yaw를 ±180°에서 감쌌던 것과 같은 성격의 문제다.</p>
+  <div class="note"><b>작은 각도 근사:</b> φ가 작으면 급수의 첫 두 항만 남아 exp(φ<sup>∧</sup>) ≈ I + φ<sup>∧</sup>이다. 앞으로 나올 거의 모든 야코비안 유도가 이 한 줄에서 시작함. 예를 들어 z축으로 0.01 rad 돌린 회전 행렬은 [[1, −0.01, 0], [0.01, 1, 0], [0, 0, 1]]과 거의 같음. 1강의 Rz(θ)에 cos 0.01 ≈ 1, sin 0.01 ≈ 0.01을 넣어도 같은 결과가 나온다.</div>
+
+  <h2>5. SE(3)와 se(3)</h2>
+  <h3>se(3)의 원소: 6차원 벡터 ξ</h3>
+  <p>SE(3)도 SO(3)와 같은 방법으로 리 대수를 가짐. T(t)를 시간으로 미분하면 회전 부분은 so(3), 이동 부분은 보통의 3차원 벡터가 나오고, 둘을 묶으면 6차원 벡터가 됨. 이를 ξ(xi)라 쓰고, 4×4 행렬로 올리는 hat을 다음처럼 정의함.</p>
+<pre><code>ξ = [ ρ ]  ∈ ℝ⁶          ξ^ = [ φ^  ρ ]  ∈ ℝ⁴ˣ⁴
+    [ φ ]                     [ 0ᵀ  0 ]
+
+ρ ∈ ℝ³ : 이동에 해당하는 부분,   φ ∈ ℝ³ : 회전에 해당하는 부분 (so(3))</code></pre>
+  <p>이 강의는 『Visual SLAM 14강』과 Sophus를 따라 이동 ρ를 위에, 회전 φ를 아래에 둠. 라이브러리마다 이 순서가 다르다는 점은 이 절 끝에서 따로 정리한다. 같은 ξ를 운동으로 읽으면 "몸체가 일정한 각속도 φ와 일정한 선속도 ρ로 1초 동안 움직인 것"이고, 이 6차원 속도를 트위스트(twist)라고도 부른다.</p>
+
+  <h3>exp: 왜 이동 부분이 ρ가 아니라 Jρ인가</h3>
+  <p>행렬 지수를 그대로 계산해 보자. ξ<sup>∧</sup>의 거듭제곱은 다음처럼 규칙적이다.</p>
+<pre><code>(ξ^)² = [ (φ^)²   φ^ρ ]      (ξ^)³ = [ (φ^)³   (φ^)²ρ ]      …      (ξ^)ⁿ = [ (φ^)ⁿ   (φ^)ⁿ⁻¹ρ ]
+        [  0ᵀ      0  ]              [  0ᵀ       0    ]                     [  0ᵀ        0     ]</code></pre>
+  <p>급수에 넣고 왼쪽 위 블록과 오른쪽 위 블록을 따로 모으면</p>
+<pre><code>exp(ξ^) = [ Σ (φ^)ⁿ/n!     Σ (φ^)ⁿ/(n+1)! · ρ ]  =  [ R   Jρ ]
+          [      0ᵀ                1           ]     [ 0ᵀ   1 ]
+
+R = exp(φ^)                         (4절과 같음)
+J = I + (φ^)/2! + (φ^)²/3! + …      (n = 0부터)</code></pre>
+  <p>4절과 같은 방법으로 J의 급수도 닫힌 형태로 정리됨. φ = θa일 때</p>
+<pre><code>J = sinθ/θ · I + (1 − sinθ/θ) · a aᵀ + (1 − cosθ)/θ · a^</code></pre>
+  <p>결과적으로 exp(ξ<sup>∧</sup>)의 회전 부분은 exp(φ<sup>∧</sup>)이지만, 이동 부분은 ρ가 아니라 Jρ다. 처음 보면 이상하지만 운동으로 생각하면 자연스러움. 자동차가 핸들을 꺾은 채(일정한 각속도) 일정한 속도로 1초 동안 달리면 원호를 그리고, 도착 지점은 "출발할 때 바라보던 방향으로 1초 거리"가 아님. 몸체가 도는 동안 앞 방향도 계속 바뀌기 때문이다. J는 이 휘어짐을 반영해 "몸체 좌표의 속도 ρ"를 "월드에서의 최종 변위 t"로 바꿔 주는 행렬이다. 회전이 없으면(θ = 0) J = I라서 t = ρ가 됨. 실험실에서 θ를 0으로 두면 노란 직선 끝과 회색 자세가 겹치고, θ를 키울수록 둘이 벌어지는 것을 확인할 수 있음.</p>
+  <p>이 J는 7절에서 SO(3)의 <b>왼쪽 야코비안</b> J<sub>l</sub>이라는 이름으로 다시 나옴. 같은 행렬이 SE(3)의 exp에도, 회전의 미분에도 나오는 셈이다.</p>
+
+  <h3>log</h3>
+  <p>T = [R, t]에서 ξ를 꺼내는 방법은 exp를 거꾸로 따라가면 됨. 먼저 R에서 4절의 log로 φ를 구하고, φ로 J를 만든 뒤 ρ = J⁻¹t를 계산함. J의 역행렬도 닫힌 형태가 있음.</p>
+<pre><code>J⁻¹ = (θ/2)cot(θ/2) · I + (1 − (θ/2)cot(θ/2)) · a aᵀ − (θ/2) · a^</code></pre>
+  <p>θ가 작으면 J ≈ I + φ<sup>∧</sup>/2, J⁻¹ ≈ I − φ<sup>∧</sup>/2로 근사함. 흔한 실수는 log(T)의 이동 부분을 t 그대로 쓰는 것이다. 회전이 큰 pose에서는 ρ와 t가 크게 달라지니 조심하자.</p>
+
+  <h3>벡터 순서 규약</h3>
+  <p>2강에서 쿼터니언 저장 순서가 라이브러리마다 달랐던 것처럼, se(3)의 6차원 벡터도 회전과 이동 중 무엇을 먼저 두는지가 다름. 야코비안의 열 순서가 통째로 바뀌는 문제라서, 다른 라이브러리의 식이나 코드를 가져올 때 반드시 확인해야 함.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>도구</th><th>se(3) 벡터 순서</th><th>업데이트 방식</th></tr></thead>
+    <tbody>
+      <tr><td>Sophus <code>SE3d::exp</code>, 『14강』</td><td>(ρ, φ): 이동 먼저</td><td>사용자가 정함 (『14강』 예제는 주로 왼쪽)</td></tr>
+      <tr><td>g2o <code>SE3Quat::exp</code> (ORB-SLAM2, 3의 <code>VertexSE3Expmap</code>)</td><td>(φ, ρ): 회전 먼저</td><td>왼쪽: exp(δ)·T</td></tr>
+      <tr><td>GTSAM <code>Pose3</code></td><td>(φ, ρ): 회전 먼저</td><td>오른쪽: T·exp(δ)</td></tr>
+      <tr><td>Barfoot 『State Estimation for Robotics』</td><td>(ρ, φ): 이동 먼저</td><td>주로 왼쪽</td></tr>
+      <tr><td>Solà 「A micro Lie theory」</td><td>(ρ, θ): 이동 먼저</td><td>주로 오른쪽</td></tr>
+    </tbody>
+  </table></div>
+  <div class="note"><b>ρ 위치의 주의점:</b> 순서만 다른 게 아니라, 일부 문헌은 ξ<sup>∧</sup>의 오른쪽 위 블록에 ρ 대신 다른 정의의 이동량을 넣기도 함. 그래서 두 자료의 야코비안이 "순서만 바꿨는데 안 맞는" 경우가 생김. 식을 옮길 때는 순서와 함께 exp(ξ<sup>∧</sup>)의 정의를 한 번 손으로 확인하는 습관을 들이자.</div>
+
+  <h2>6. 평면 로봇을 위한 SE(2)</h2>
+  <h3>SE(2)의 exp</h3>
+  <p>평면에서 움직이는 AMR이나 차량은 SE(2)로 충분함. 구조는 SE(3)와 같고 크기만 작음. 리 대수 se(2)의 원소는 (ρ<sub>x</sub>, ρ<sub>y</sub>, θ) 세 숫자이고, exp는 다음과 같음.</p>
+<pre><code>ξ^ = [ 0  −θ  ρx ]          exp(ξ^) = [ R(θ)   Jρ ]
+     [ θ   0  ρy ]                    [ 0ᵀ     1  ]
+     [ 0   0   0 ]
+
+J = 1/θ · [  sinθ       −(1 − cosθ) ]
+          [ 1 − cosθ      sinθ      ]</code></pre>
+  <p>실험실이 바로 이 식을 그린 것이다. θ → 0이면 sinθ/θ → 1, (1 − cosθ)/θ → 0이라 J → I가 되고, 구현에서는 작은 θ에서 테일러 근사로 바꿔 0으로 나누는 것을 피함.</p>
+
+  <h3>차동 구동 오도메트리와 같은 식</h3>
+  <p>바퀴 두 개로 움직이는 로봇이 선속도 v, 각속도 ω로 시간 Δt 동안 움직였다고 하자. 몸체 좌표로 적은 이 운동은 ξ = (vΔt, 0, ωΔt)이고, exp를 계산하면</p>
+<pre><code>t = J · (vΔt, 0) = ( v/ω · sin(ωΔt),   v/ω · (1 − cos(ωΔt)) )</code></pre>
+  <p>반지름 v/ω의 원호를 따라간 위치로, 오도메트리 코드에서 흔히 보는 "원호 적분" 식과 같음. 많은 드라이버가 쓰는 x += vΔt·cosθ, y += vΔt·sinθ는 J를 I로 근사한 1차 근사다. Δt가 짧으면 둘의 차이가 작지만, 주기가 길거나 회전이 빠르면 오차가 쌓인다. 그리고 오른쪽에 곱하는 업데이트 T<sub>k+1</sub> = T<sub>k</sub> · exp(ξ<sup>∧</sup>)가 "로봇이 제 앞 방향 기준으로 움직였다"는 뜻이라는 점이 8절의 오른쪽 섭동과 이어짐.</p>
+
+  <h2>7. BCH 공식: 작은 변화는 어떻게 합쳐지나</h2>
+  <h3>exp(A)·exp(B) ≠ exp(A + B)</h3>
+  <p>실수에서는 e<sup>a</sup>e<sup>b</sup> = e<sup>a+b</sup>가 당연하지만, 행렬에서는 AB = BA일 때만 성립함. 회전으로 말하면 Rx(90°)·Ry(90°) = exp(φ<sub>1</sub><sup>∧</sup>)·exp(φ<sub>2</sub><sup>∧</sup>), φ<sub>1</sub> = (90°, 0, 0), φ<sub>2</sub> = (0, 90°, 0)이 회전 벡터 φ<sub>1</sub> + φ<sub>2</sub> = (90°, 90°, 0)의 exp와 같지 않다는 뜻이다. 실제로 계산하면 앞의 것은 2강 4절 예제의 "축 (1, 1, 1)/√3 기준 120°" 회전이고, 뒤의 것은 축 (1, 1, 0)/√2 기준 약 127.3° 회전이다. 리 대수의 덧셈이 리 군의 곱셈과 같지 않음을 보여 주는 가장 간단한 예다.</p>
+  <p>두 exp의 곱을 하나의 exp로 적었을 때 지수가 정확히 무엇인지 알려 주는 것이 BCH(Baker-Campbell-Hausdorff) 공식이다.</p>
+<pre><code>log( exp(A) · exp(B) ) = A + B + ½[A, B] + 1/12 [A, [A, B]] − 1/12 [B, [A, B]] + …</code></pre>
+  <p>[A, B]는 3절의 리 괄호다. A와 B가 교환 가능하면 괄호가 모두 0이라 A + B만 남음. 그렇지 않으면 괄호 항들이 순서의 차이를 보정함.</p>
+
+  <h3>한쪽이 작을 때의 근사</h3>
+  <p>BCH를 전부 쓸 일은 거의 없음. SLAM에서 필요한 경우는 "큰 회전 φ에 아주 작은 회전 Δφ를 곱하는" 상황이고, 이때 Δφ의 2차 이상 항을 버리면 깔끔한 식이 나옴.</p>
+<pre><code>log( exp(Δφ^) · exp(φ^) )∨ ≈ J_l(φ)⁻¹ Δφ + φ        (작은 회전을 왼쪽에 곱함)
+log( exp(φ^) · exp(Δφ^) )∨ ≈ φ + J_r(φ)⁻¹ Δφ        (작은 회전을 오른쪽에 곱함)
+
+J_l(φ) = sinθ/θ · I + (1 − sinθ/θ) · a aᵀ + (1 − cosθ)/θ · a^      ← 5절의 J와 같음
+J_r(φ) = J_l(−φ) = sinθ/θ · I + (1 − sinθ/θ) · a aᵀ − (1 − cosθ)/θ · a^</code></pre>
+  <p>J<sub>l</sub>, J<sub>r</sub>를 각각 SO(3)의 왼쪽 야코비안, 오른쪽 야코비안이라고 부른다. 두 식을 뒤집어 읽으면 더 쓸모 있는 꼴이 됨.</p>
+<pre><code>exp( (φ + Δφ)^ ) ≈ exp( (J_l Δφ)^ ) · exp(φ^)  =  exp(φ^) · exp( (J_r Δφ)^ )</code></pre>
+  <p>"리 대수에서 φ에 Δφ를 더하는 것"은 "리 군에서 J<sub>l</sub>Δφ만큼의 작은 회전을 왼쪽에 곱하는 것"과 같다는 뜻이다. 두 세계의 작은 변화가 J라는 행렬 하나로 연결됨. J는 φ = 0에서 I이므로, 회전이 작을 때는 더하기와 곱하기의 차이가 거의 없고, 회전이 클수록 차이가 커짐.</p>
+  <div class="note"><b>숫자로 감 잡기:</b> φ = (0, 0, 90°)일 때 J<sub>l</sub>의 첫 열은 (sinθ/θ, (1 − cosθ)/θ, 0) ≈ (0.64, 0.64, 0)이다. 리 대수에서 φ의 x 성분에 0.01을 더하면, 리 군에서는 x축으로 약 0.0064만 돌고 y축으로도 약 0.0064만큼 돈 것과 같다는 뜻이다. 더한 방향과 실제로 돈 방향이 45°나 어긋남. 그래서 회전 벡터를 변수로 두고 "그냥 더하는" 최적화는 큰 회전 근처에서 기울기가 왜곡됨.</div>
+
+  <h2>8. 미분: 리 대수로 미분하기와 섭동 모델</h2>
+  <h3>목표: ∂(Rp)/∂R</h3>
+  <p>이제 최적화에 필요한 미분을 구할 준비가 되었음. 가장 기본적인 문제는 "점 p를 R로 돌린 결과 Rp가 R의 변화에 따라 어떻게 변하는가"다. 9강의 PnP, 10강의 번들 조정에서 카메라 pose에 대한 재투영 오차의 미분이 모두 이 식에서 출발함. R은 더하기가 안 되니 "R을 조금 바꾼다"를 정의하는 방법이 두 가지 있음.</p>
+
+  <h3>방법 1: 리 대수로 직접 미분하기</h3>
+  <p>R = exp(φ<sup>∧</sup>)로 두고, φ를 보통의 벡터처럼 미분하는 방법이다. φ에 작은 δφ를 더하면 7절의 BCH 근사에 의해</p>
+<pre><code>exp((φ + δφ)^) p ≈ exp((J_l δφ)^) exp(φ^) p
+                 ≈ (I + (J_l δφ)^) R p
+                 = Rp + (J_l δφ) × (Rp)
+                 = Rp − (Rp)^ J_l δφ
+
+∂(Rp)/∂φ = −(Rp)^ J_l(φ)</code></pre>
+  <p>세 번째 줄에서 a × b = −b × a = −b<sup>∧</sup>a를 썼음. 결과는 맞지만 J<sub>l</sub>이 끼어 있어서 식이 복잡하고 계산도 무거움. 게다가 업데이트를 φ ← φ + δφ로 해야 하므로, pose를 늘 회전 벡터로 들고 다녀야 하고 4절에서 본 θ = π 근처의 문제도 그대로 남음.</p>
+
+  <h3>방법 2: 왼쪽 섭동 모델</h3>
+  <p>φ를 고치는 대신, 지금의 R에 작은 회전 exp(δφ<sup>∧</sup>)를 왼쪽에 곱해 R을 조금 바꾸고, 그 δφ로 미분함. "지금 자세에서 월드 축 기준으로 살짝 더 돌린다"는 뜻이다.</p>
+<pre><code>∂(Rp)/∂δφ = lim  ( exp(δφ^) R p − R p ) / δφ
+            δφ→0
+          ≈ lim  ( (I + δφ^) R p − R p ) / δφ
+          = lim  ( δφ^ R p ) / δφ  =  lim  ( −(Rp)^ δφ ) / δφ
+
+∂(Rp)/∂δφ = −(Rp)^</code></pre>
+  <p>J<sub>l</sub>이 사라지고 결과가 훨씬 간단해졌음. 이유는 미분을 항상 δφ = 0, 즉 항등원 근처에서 하기 때문이다. 4절의 작은 각도 근사 exp(δφ<sup>∧</sup>) ≈ I + δφ<sup>∧</sup>가 바로 적용되고, J(0) = I라서 복잡한 항이 남지 않음. 이렇게 구한 δφ로 업데이트할 때도 R ← exp(δφ<sup>∧</sup>)R처럼 곱셈으로 하므로 R은 항상 회전 행렬로 남음. 이 방법을 <b>섭동 모델</b>(perturbation model)이라 하고, 실무의 SLAM 코드는 거의 다 이 방법을 씀.</p>
+  <p>결과를 그림으로 확인해 보자. −(Rp)<sup>∧</sup>δφ = δφ × (Rp)이다. 월드 축 기준으로 δφ만큼 더 돌리면 점 Rp는 δφ × (Rp)만큼 움직인다는 뜻이고, 3절의 v = ω × r과 같은 식이다.</p>
+
+  <h3>오른쪽 섭동 모델</h3>
+  <p>작은 회전을 오른쪽에 곱해도 됨. R ← R·exp(δφ<sup>∧</sup>)는 "몸체 축 기준으로 살짝 더 돌린다"는 뜻이다.</p>
+<pre><code>R exp(δφ^) p ≈ R (I + δφ^) p = Rp + R (δφ × p) = Rp − R p^ δφ
+
+∂(Rp)/∂δφ = −R p^</code></pre>
+  <p>두 결과는 −(Rp)<sup>∧</sup> = −R p<sup>∧</sup>Rᵀ라는 관계로 이어짐(회전된 벡터의 hat은 R(p<sup>∧</sup>)Rᵀ와 같음). 즉 같은 작은 회전을 월드 축으로 적은 δφ<sub>l</sub>과 몸체 축으로 적은 δφ<sub>r</sub> 사이에는 δφ<sub>l</sub> = R·δφ<sub>r</sub>의 관계가 있음. 이처럼 왼쪽 섭동과 오른쪽 섭동을 바꿔 주는 행렬을 수반 표현(adjoint)이라고 부르고, SO(3)에서는 R 자체다.</p>
+  <div class="scroll"><table>
+    <thead><tr><th></th><th>왼쪽 섭동</th><th>오른쪽 섭동</th></tr></thead>
+    <tbody>
+      <tr><td>업데이트</td><td>R ← exp(δφ<sup>∧</sup>)·R</td><td>R ← R·exp(δφ<sup>∧</sup>)</td></tr>
+      <tr><td>δφ의 기준</td><td>월드(고정) 축</td><td>몸체(현재) 축</td></tr>
+      <tr><td>∂(Rp)/∂δφ</td><td>−(Rp)<sup>∧</sup></td><td>−R p<sup>∧</sup></td></tr>
+      <tr><td>자주 쓰는 곳</td><td>『14강』, g2o 기반 ORB-SLAM</td><td>GTSAM, IMU 사전적분, 대부분의 VIO</td></tr>
+    </tbody>
+  </table></div>
+  <p>1강 6절의 "고정축 기준은 왼쪽 곱, 현재축 기준은 오른쪽 곱"이 그대로 이어지는 것을 볼 수 있음. 어느 쪽을 써도 최적화 결과는 같음. 중요한 건 <b>야코비안을 유도한 쪽과 업데이트하는 쪽이 같아야 한다</b>는 것 하나다. 연습문제 3이 이 함정을 다룬다.</p>
+
+  <h3>SE(3)의 섭동 야코비안</h3>
+  <p>pose T와 점 p에 대해서도 똑같이 하면 됨. 왼쪽에 exp(δξ<sup>∧</sup>), δξ = (δρ, δφ)를 곱하고 작은 값 근사를 쓰면</p>
+<pre><code>exp(δξ^) T p ≈ (I + δξ^) T p
+             = Tp + [ δφ^ (Rp + t) + δρ ]        (동차 좌표의 위 세 줄)
+             = Tp + δρ − (Rp + t)^ δφ
+
+∂(Tp)/∂δξ = [ I    −(Rp + t)^ ]      (3×6, 열 순서는 δρ 세 개, δφ 세 개)</code></pre>
+  <p>오른쪽 섭동 T·exp(δξ<sup>∧</sup>)로 하면 같은 방법으로 [R, −R p<sup>∧</sup>]가 나옴. 이 3×6 행렬은 앞으로 반복해서 나옴. 6강에서 카메라 투영 식의 미분(2×3)을 구하면, 둘을 연쇄 법칙으로 곱한 2×6 행렬이 9강 PnP와 10강 번들 조정의 pose 야코비안이 됨.</p>
+  <div class="note"><b>교재 표기:</b> 『14강』과 Barfoot는 위 결과를 (Tp)<sup>⊙</sup>라는 기호로 적음. 동차 좌표 4×6 행렬 [[I, −(Rp + t)<sup>∧</sup>], [0ᵀ, 0ᵀ]]이고, 위 식과 같은 내용이다. 기호가 낯설어도 "왼쪽 섭동으로 Tp를 미분한 것"이라고 읽으면 됨.</div>
+
+  <h2>9. 최적화에서 pose 다루기</h2>
+  <h3>다섯 단계 반복</h3>
+  <p>지금까지의 내용을 최적화 한 바퀴로 엮으면 다음과 같음. 5강에서 가우스-뉴턴을 자세히 배운 뒤에도 pose를 다루는 부분은 이 틀을 그대로 씀.</p>
+  <ol>
+    <li><b>저장</b>: pose T는 SE(3)의 원소 그대로 들고 있음. 메모리에서는 쿼터니언 + 이동 벡터, 또는 4×4 행렬이다.</li>
+    <li><b>잔차</b>: 지금의 T로 예측한 값과 측정값의 차이 r(T)를 계산함.</li>
+    <li><b>야코비안</b>: T 자체가 아니라 섭동 δξ에 대한 미분 J = ∂r/∂δξ를 구함. 8절의 결과와 연쇄 법칙을 씀.</li>
+    <li><b>풀기</b>: 정규방정식 JᵀJ δξ = −Jᵀr에서 δξ를 구함. δξ는 제약 없는 숫자 6개라 보통의 선형대수로 풀림.</li>
+    <li><b>업데이트</b>: T ← exp(δξ<sup>∧</sup>)·T (왼쪽 섭동을 썼다면). T는 곱셈으로만 바뀌므로 항상 올바른 pose로 남음.</li>
+  </ol>
+  <p>요점은 "변수의 저장 형태"와 "변수의 변화량"을 분리한 데 있음. 저장은 특이점 없는 형태로 하고, 변화량은 매번 항등원 근처의 작은 값이라 리 대수의 숫자 6개로 적어도 아무 문제가 없음. 짐벌 락이나 θ = π 문제는 변화량이 작을 때는 생기지 않음.</p>
+
+  <h3>⊕와 ⊖ 표기</h3>
+  <p>논문에서는 위 업데이트를 짧게 적으려고 ⊕(boxplus), ⊖(boxminus) 기호를 자주 씀. 오른쪽 섭동 규약이면 다음과 같음.</p>
+<pre><code>T ⊕ δ  = T · exp(δ^)                 pose에 작은 변화를 더함
+T1 ⊖ T0 = log( T0⁻¹ · T1 )∨           두 pose의 차이를 6차원 벡터로</code></pre>
+  <p>⊖는 "T<sub>0</sub>에서 T<sub>1</sub>로 가려면 T<sub>0</sub>의 몸체 기준으로 어떤 트위스트가 필요한가"다. 포즈 그래프의 잔차(12강), 궤적 평가의 상대 오차(RPE), IMU 사전적분의 잔차(14강)가 모두 이 꼴로 정의됨. 미리 보면 포즈 그래프의 한 간선 오차는 다음과 같음.</p>
+<pre><code>e_ij = log( T_ij⁻¹ · T_i⁻¹ · T_j )∨       T_ij: 측정한 상대 pose,  T_i, T_j: 추정한 pose</code></pre>
+  <p>보간도 같은 언어로 적힌다. 두 pose 사이를 일정한 트위스트로 잇는 보간은 T(s) = T<sub>0</sub>·exp(s·log(T<sub>0</sub>⁻¹T<sub>1</sub>))이고, 회전 부분만 보면 2강 6절의 slerp와 같음. 2강에서 "3강에서 exp와 log로 다시 쓰게 됨"이라고 했던 해석이 바로 이 식이다.</p>
+
+  <h3>라이브러리는 이것을 어떻게 구현하나</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>라이브러리</th><th>"변수 + 작은 변화"를 정의하는 곳</th><th>비고</th></tr></thead>
+    <tbody>
+      <tr><td>Ceres Solver</td><td><code>Manifold</code>의 <code>Plus</code> (2.1 이전에는 <code>LocalParameterization</code>)</td><td>쿼터니언용 <code>EigenQuaternionManifold</code> 제공, SE(3)는 직접 정의하거나 회전과 이동을 따로 둠</td></tr>
+      <tr><td>g2o</td><td>정점 클래스의 <code>oplusImpl</code></td><td><code>VertexSE3Expmap</code>은 exp(δ)·T, 순서는 (φ, ρ)</td></tr>
+      <tr><td>GTSAM</td><td><code>retract</code>, <code>localCoordinates</code></td><td><code>Pose3</code>는 T·exp(δ), 순서는 (φ, ρ)</td></tr>
+      <tr><td>Sophus</td><td><code>SE3d::exp</code>, <code>log</code>, 곱셈 연산자</td><td>최적화기가 아니라 도구. Ceres나 g2o와 함께 씀</td></tr>
+    </tbody>
+  </table></div>
+  <p>Ceres의 공식 번들 조정 예제처럼 회전을 회전 벡터(축-각) 3개로 두고 보통 변수처럼 더하는 방식도 실제로 쓰임. 회전이 크지 않은 문제에서는 잘 동작하지만, 7절의 J 때문에 기울기가 왜곡되고 θ = π 근처에서 불안정해질 수 있음. 반대로 섭동 방식은 미분이 간단하고 특이점이 없어서 SLAM 시스템의 기본 선택이다.</p>
+
+  <h2>10. 손으로 풀어보는 예제</h2>
+  <p><b>예제 1, SE(2) 지수 사상</b>: 평면 로봇이 몸체 앞 방향으로 π/2 m/s, 반시계 방향으로 π/2 rad/s(90°/s)로 1초 동안 움직였음. ξ = (π/2, 0, π/2)의 exp로 최종 자세를 구해 보자. 실험실의 <b>10절 예제 값</b>을 누르면 같은 상황이 나옴(슬라이더 간격 때문에 ρ<sub>x</sub>는 1.57로 근사함).</p>
+<pre><code>θ = π/2:   sinθ = 1,  1 − cosθ = 1,  1/θ = 2/π
+
+J = 2/π · [ 1  −1 ]          t = J · (π/2, 0) = 2/π · (π/2, π/2) = (1, 1)
+          [ 1   1 ]
+
+exp(ξ^) = [ 0  −1  1 ]
+          [ 1   0  1 ]
+          [ 0   0  1 ]</code></pre>
+  <p>최종 위치는 (1, 1), 방향은 +y를 바라봄. 검산해 보자. 선속도 π/2, 각속도 π/2이면 회전 반지름은 v/ω = 1 m다. 원점에서 +x를 보고 출발해 반지름 1 m 원을 따라 4분의 1 바퀴 돌면, 원의 중심 (0, 1)을 기준으로 (1, 1)에 도착하고 +y를 보고 있음. 식과 그림이 맞음. ρ를 그대로 이동으로 썼다면 (1.571, 0)에 있었을 테니 꽤 큰 차이다.</p>
+  <p><b>예제 2, 왼쪽 섭동과 오른쪽 섭동의 야코비안</b>: R = Rz(90°), p = (1, 0, 0)일 때 Rp와 두 야코비안을 구하고, 각 열의 뜻을 그림으로 확인해 보자.</p>
+<pre><code>Rp = (0, 1, 0)
+
+왼쪽: −(Rp)^ = −[  0  0  1 ]   [  0  0 −1 ]       오른쪽: −R p^ = [  0  0 −1 ]
+               [  0  0  0 ] = [  0  0  0 ]                       [  0  0  0 ]
+               [ −1  0  0 ]   [  1  0  0 ]                       [  0 −1  0 ]</code></pre>
+  <p>왼쪽 야코비안의 열은 월드 x, y, z축 기준으로 살짝 더 돌렸을 때 점 (0, 1, 0)이 움직이는 방향이다.</p>
+  <ul>
+    <li><b>1열 (0, 0, 1)</b>: 월드 x축으로 돌리면 y축 위의 점은 +z 쪽으로 올라감.</li>
+    <li><b>2열 (0, 0, 0)</b>: 월드 y축으로 돌리면 y축 위의 점은 움직이지 않음. 회전축 위의 점이기 때문이다.</li>
+    <li><b>3열 (−1, 0, 0)</b>: 월드 z축으로 반시계로 돌리면 (0, 1, 0)은 −x 쪽으로 밀림.</li>
+  </ul>
+  <p>오른쪽 야코비안은 몸체 축 기준이다. R = Rz(90°)이므로 몸체 x축은 월드 y축, 몸체 y축은 월드 −x축, 몸체 z축은 월드 z축과 같음. 몸체 x축(= 월드 y축)으로 돌리면 점이 움직이지 않아 1열이 0이고, 몸체 y축(= 월드 −x축)으로 돌리면 왼쪽 1열과 부호가 반대인 (0, 0, −1)이 나오며, 몸체 z축은 월드 z축과 같아서 3열이 왼쪽과 같음. 두 결과가 정확히 맞음. 같은 미분을 서로 다른 축으로 적었을 뿐이라는 8절의 내용을 숫자로 확인한 것이다.</p>
+
+  <h2>11. 코드로 확인하기</h2>
+  <h3>Python (numpy, 직접 구현)</h3>
+  <p>so(3), se(3)의 exp와 log, 왼쪽 야코비안을 직접 구현하고, 본문의 식을 하나씩 확인함. 주석의 → 표시가 실제 실행 결과다.</p>
+<pre><code>import numpy as np
+
+def hat(a):                                  # 2강 4절의 ∧
+    return np.array([[0, -a[2], a[1]],
+                     [a[2], 0, -a[0]],
+                     [-a[1], a[0], 0]])
+
+def vee(A):                                  # ∧의 반대: 반대칭 행렬 → 벡터
+    return np.array([A[2, 1], A[0, 2], A[1, 0]])
+
+def so3_exp(phi):                            # 4절: 로드리게스 공식
+    th = np.linalg.norm(phi)
+    if th &lt; 1e-10:
+        return np.eye(3) + hat(phi)          # 작은 각도 근사
+    a = phi / th
+    return np.cos(th) * np.eye(3) + (1 - np.cos(th)) * np.outer(a, a) + np.sin(th) * hat(a)
+
+def so3_log(R):                              # 4절: θ ∈ [0, π)
+    c = np.clip((np.trace(R) - 1) / 2, -1, 1)
+    th = np.arccos(c)
+    if th &lt; 1e-10:
+        return vee(R - R.T) / 2
+    return th / (2 * np.sin(th)) * vee(R - R.T)
+
+def left_jac(phi):                           # 5절의 J (= 왼쪽 야코비안 J_l)
+    th = np.linalg.norm(phi)
+    if th &lt; 1e-10:
+        return np.eye(3) + hat(phi) / 2
+    a = phi / th
+    return (np.sin(th) / th * np.eye(3) + (1 - np.sin(th) / th) * np.outer(a, a)
+            + (1 - np.cos(th)) / th * hat(a))
+
+def se3_exp(xi):                             # xi = (ρ, φ): 이동 먼저 (Sophus, 『14강』 순서)
+    rho, phi = xi[:3], xi[3:]
+    T = np.eye(4)
+    T[:3, :3] = so3_exp(phi)
+    T[:3, 3] = left_jac(phi) @ rho
+    return T
+
+def se3_log(T):
+    phi = so3_log(T[:3, :3])
+    rho = np.linalg.solve(left_jac(phi), T[:3, 3])
+    return np.r_[rho, phi]
+
+# 1) exp가 로드리게스와 같고, 행렬 지수 급수와도 같은지
+phi = np.array([0.3, -0.5, 0.8])
+S, term = np.eye(3), np.eye(3)
+for k in range(1, 30):
+    term = term @ hat(phi) / k
+    S = S + term
+print(np.allclose(so3_exp(phi), S))                  # → True
+print(np.allclose(so3_log(so3_exp(phi)), phi))       # → True
+
+# 2) SE(3): t는 ρ가 아니라 Jρ
+xi = np.array([1.0, 0, 0, 0, 0, np.pi / 2])         # 앞으로 1, z축으로 90°
+T = se3_exp(xi)
+print(T[:3, 3].round(4))                             # → [0.6366 0.6366 0.    ]
+print(np.allclose(se3_log(T), xi))                   # → True
+
+# 3) BCH: exp(φ1)exp(φ2) ≠ exp(φ1 + φ2)
+p1, p2 = np.array([np.pi / 2, 0, 0]), np.array([0, np.pi / 2, 0])
+print(np.allclose(so3_exp(p1) @ so3_exp(p2), so3_exp(p1 + p2)))   # → False
+print(so3_log(so3_exp(p1) @ so3_exp(p2)).round(4))  # → [1.2092 1.2092 1.2092]
+
+# 4) 왼쪽 섭동 야코비안 −(Rp)^ 를 수치 미분으로 확인
+R, p, eps = so3_exp(np.array([0, 0, np.pi / 2])), np.array([1.0, 0, 0]), 1e-6
+J_num = np.column_stack([(so3_exp(eps * e) @ R @ p - R @ p) / eps for e in np.eye(3)])
+print(np.allclose(J_num, -hat(R @ p), atol=1e-5))   # → True
+J_num_r = np.column_stack([(R @ so3_exp(eps * e) @ p - R @ p) / eps for e in np.eye(3)])
+print(np.allclose(J_num_r, -R @ hat(p), atol=1e-5)) # → True</code></pre>
+  <p>2)의 결과 (0.6366, 0.6366)은 반지름 2/π ≈ 0.6366의 4분의 1 원을 돈 위치다. 3)의 1.2092는 120° = 2.0944 rad를 √3으로 나눈 값으로, 7절에서 말한 "축 (1, 1, 1)/√3 기준 120°"가 숫자로 나왔음.</p>
+
+  <h3>가우스-뉴턴으로 pose 추정하기</h3>
+  <p>9절의 다섯 단계를 그대로 코드로 옮긴 예다. 몸체 좌표의 점 20개와, 같은 점을 월드에서 관측한 좌표가 대응 관계로 주어졌을 때 pose T를 구함. 대응이 알려진 ICP 한 단계에 해당하는 문제이고, 5강의 가우스-뉴턴을 미리 맛보는 셈이다. 위 코드의 함수를 그대로 씀.</p>
+<pre><code>rng = np.random.default_rng(0)
+P = rng.uniform(-2, 2, size=(20, 3))                 # 몸체 좌표의 점
+T_true = se3_exp(np.array([0.5, -0.3, 0.2, 0.4, -0.2, 1.0]))
+Q = (T_true[:3, :3] @ P.T).T + T_true[:3, 3]         # 월드에서 관측한 같은 점
+
+T = np.eye(4)                                        # 초기값: 항등
+for it in range(6):
+    H, b, cost = np.zeros((6, 6)), np.zeros(6), 0.0
+    for p, q in zip(P, Q):
+        tp = T[:3, :3] @ p + T[:3, 3]                # T·p
+        r = tp - q                                   # 잔차 (3차원)
+        J = np.hstack([np.eye(3), -hat(tp)])         # ∂(T·p)/∂δξ, 왼쪽 섭동
+        H += J.T @ J
+        b += -J.T @ r
+        cost += r @ r
+    dxi = np.linalg.solve(H, b)                      # 정규방정식 (5강)
+    T = se3_exp(dxi) @ T                             # 업데이트: 왼쪽에 곱함
+    print(it, f"{cost:.3e}", f"{np.linalg.norm(dxi):.3e}")
+
+print(np.allclose(T, T_true))                        # → True</code></pre>
+<pre><code>0 6.542e+01 1.050e+00
+1 2.657e+00 2.877e-01
+2 2.677e-03 1.099e-02
+3 2.180e-09 1.040e-05
+4 7.246e-23 1.903e-12
+5 2.339e-30 1.169e-16
+True</code></pre>
+  <p>오차가 65에서 출발해 네 번 만에 10⁻²³까지 떨어짐. 반복할 때마다 소수점 아래 0의 개수가 대략 두 배씩 늘어나는데, 잡음 없는 문제에서 가우스-뉴턴이 보이는 전형적인 빠른 수렴이다. 업데이트 줄을 <code>T = T @ se3_exp(dxi)</code>로 바꾸고 다시 돌려 보자. 첫 반복은 T = I라서 우연히 맞지만, 그다음부터 오차가 줄지 않고 오히려 커짐. 야코비안과 업데이트의 섭동 방향이 어긋나면 어떻게 되는지 직접 볼 수 있음.</p>
+
+  <h3>C++ (Sophus)</h3>
+  <p>실제 SLAM 코드에서는 직접 구현하지 않고 Sophus를 씀. 헤더만 있는 라이브러리라 Eigen과 함께 include만 하면 되고, ROS 2 환경에서는 패키지로도 설치할 수 있음.</p>
+<pre><code>#include &lt;sophus/se3.hpp&gt;
+#include &lt;iostream&gt;
+
+int main() {
+  using Vec6 = Eigen::Matrix&lt;double, 6, 1&gt;;
+
+  // so(3) ↔ SO(3)
+  Sophus::SO3d R = Sophus::SO3d::exp(Eigen::Vector3d(0, 0, M_PI / 2));  // z축 90°
+  Eigen::Vector3d phi = R.log();                       // (0, 0, 1.5708)
+  Eigen::Matrix3d Phi = Sophus::SO3d::hat(phi);        // 반대칭 행렬
+
+  // se(3) ↔ SE(3): 순서는 (ρ, φ), 이동 먼저
+  Vec6 xi;  xi &lt;&lt; 1, 0, 0,  0, 0, M_PI / 2;
+  Sophus::SE3d T = Sophus::SE3d::exp(xi);
+  std::cout &lt;&lt; T.translation().transpose() &lt;&lt; std::endl;   // 0.6366 0.6366 0  (ρ가 아님!)
+  std::cout &lt;&lt; T.log().transpose() &lt;&lt; std::endl;           // 1 0 0 0 0 1.5708
+
+  // 왼쪽 섭동 업데이트
+  Vec6 dxi;  dxi &lt;&lt; 0.01, 0, 0,  0, 0, 0.001;
+  T = Sophus::SE3d::exp(dxi) * T;
+
+  // 점 변환과 pose 사이의 차이
+  Eigen::Vector3d pw = T * Eigen::Vector3d(1, 0, 0);
+  Sophus::SE3d T2 = T * Sophus::SE3d::exp(dxi);
+  Vec6 diff = (T.inverse() * T2).log();              // T2 ⊖ T, 결과는 dxi
+}</code></pre>
+  <div class="note"><b>Sophus 함정:</b> <code>SE3d::exp</code>의 6차원 벡터는 이동이 먼저다. g2o의 <code>SE3Quat</code>는 회전이 먼저라서, ORB-SLAM 코드를 Sophus로 옮기거나 그 반대로 할 때 벡터 순서를 바꾸지 않으면 회전과 이동이 서로 뒤바뀐 엉뚱한 업데이트가 일어남. 컴파일 에러도 경고도 나지 않으니, 위 예처럼 exp의 결과를 출력해 한 번 확인하는 습관을 들이자.</div>
+
+  <h2>12. 디버깅 체크리스트</h2>
+  <p>리 군 관련 버그는 최적화가 "수렴은 하는데 느리다", "어느 순간부터 발산한다"처럼 애매한 증상으로 나타나는 경우가 많음. 먼저 의심할 것은 다음과 같음.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>증상</th><th>의심할 것</th></tr></thead>
+    <tbody>
+      <tr><td>첫 반복은 잘 되는데 그다음부터 발산함</td><td>야코비안은 왼쪽 섭동, 업데이트는 오른쪽(또는 반대)</td></tr>
+      <tr><td>회전은 맞는데 이동만 틀림</td><td>log(T)의 이동 부분을 t 그대로 씀 (J⁻¹ 누락), 또는 se(3) 벡터 순서 혼동</td></tr>
+      <tr><td>회전과 이동이 섞여서 엉뚱하게 움직임</td><td>(ρ, φ)와 (φ, ρ) 순서 혼동</td></tr>
+      <tr><td>회전이 작을 때 NaN이 나옴</td><td>θ ≈ 0에서 sinθ/θ, (1 − cosθ)/θ를 그대로 계산함</td></tr>
+      <tr><td>180° 근처 회전에서 log 결과가 튐</td><td>θ ≈ π 처리 누락, 또는 log가 반대쪽 축을 고름</td></tr>
+      <tr><td>수렴이 유난히 느림</td><td>회전 벡터를 변수로 두고 더하는 방식에서 J에 의한 기울기 왜곡</td></tr>
+      <tr><td>최적화 후 R이 회전 행렬이 아님</td><td>R + ΔR처럼 더해서 업데이트함</td></tr>
+      <tr><td>수치 미분과 해석 미분이 안 맞음</td><td>수치 미분도 같은 섭동 방향(exp(εe<sub>i</sub>)·T 또는 T·exp(εe<sub>i</sub>))으로 했는지 확인</td></tr>
+    </tbody>
+  </table></div>
+  <p>마지막 줄은 특히 유용한 습관이다. 새 야코비안을 유도하면 11절 4)처럼 수치 미분과 비교하는 테스트를 꼭 만들자. 수치 미분을 원소별 더하기(R + εE)로 하면 안 되고, 해석 미분과 같은 섭동으로 해야 함.</p>
+
+  <h2>13. 핵심 정리</h2>
+  <ol class="sum">
+    <li>SO(3), SE(3)는 곱셈에 대한 군이고 덧셈에는 닫혀 있지 않음. 회전과 pose는 곱해서 바꿈</li>
+    <li>리 군은 매끄러운 다양체인 군. 항등원의 접선 공간이 리 대수</li>
+    <li>so(3)의 원소는 반대칭 행렬 φ<sup>∧</sup>, 곧 3차원 벡터 φ. 물리적으로는 각속도</li>
+    <li>exp(φ<sup>∧</sup>)를 급수로 정리하면 로드리게스 공식. 2강의 회전 벡터가 곧 so(3)의 원소</li>
+    <li>log는 θ = arccos((tr R − 1)/2), φ = θ/(2 sinθ)·(R − Rᵀ)<sup>∨</sup>. exp는 일대일이 아님</li>
+    <li>se(3)의 원소 ξ = (ρ, φ)는 6차원. exp(ξ<sup>∧</sup>)의 이동 부분은 ρ가 아니라 Jρ</li>
+    <li>SE(2)의 exp는 차동 구동 로봇의 원호 오도메트리와 같은 식</li>
+    <li>exp(A)exp(B) ≠ exp(A + B). 작은 변화끼리는 J<sub>l</sub>, J<sub>r</sub>로 연결됨</li>
+    <li>섭동 모델: 왼쪽 ∂(Rp)/∂δφ = −(Rp)<sup>∧</sup>, 오른쪽 −R p<sup>∧</sup>. SE(3) 왼쪽은 [I, −(Rp + t)<sup>∧</sup>]</li>
+    <li>야코비안을 유도한 섭동 방향과 업데이트 방향은 반드시 같아야 함</li>
+    <li>se(3) 벡터 순서는 Sophus·『14강』이 이동 먼저, g2o·GTSAM이 회전 먼저</li>
+  </ol>
+
+  <h2>14. 더 읽을거리</h2>
+  <ul>
+    <li>『Visual SLAM 14강』(Gao Xiang) 4장 리 군과 리 대수: 이 강의와 표기가 같고, Sophus 예제 코드가 함께 있음.</li>
+    <li>Joan Solà, Jérémie Deray, Dinesh Atchuthan, 「A micro Lie theory for state estimation in robotics」(2018): 로보틱스에 필요한 리 이론만 추려 정리한 문서. ⊕, ⊖ 표기와 오른쪽 야코비안 표가 잘 정리되어 있고, 같은 저자들의 C++ 라이브러리 manif도 함께 보면 좋음.</li>
+    <li>Barfoot, 『State Estimation for Robotics』 7장 행렬 리 군: SO(3), SE(3)의 공식을 가장 엄밀하고 빠짐없이 다룬다.</li>
+    <li>Ethan Eade, 「Lie Groups for 2D and 3D Transformations」: SE(2), SE(3), Sim(3)의 exp, log, 야코비안을 짧게 정리한 노트. 구현할 때 옆에 두고 보기 좋음.</li>
+    <li>Forster 외, 「On-Manifold Preintegration for Real-Time Visual-Inertial Odometry」: 오른쪽 섭동과 J<sub>r</sub>을 실제 VIO에 쓴 대표 논문. 14강에서 다시 만난다.</li>
+  </ul>
+  <p><b>다음 강 예고</b>: 지금까지는 pose를 "하나의 값"으로 다뤘음. 하지만 센서는 잡음을 가지고 있고, SLAM이 추정하는 pose도 늘 불확실함. 4강에서는 확률과 가우시안, 공분산, 베이즈 규칙을 다루고, 칼만 필터가 어디서 나오는지 본다. pose의 불확실성을 표현할 때 6×6 공분산이 바로 이 강의의 δξ 위에 정의된다는 점에서 두 강의가 이어짐.</p>
+
+  <h2>연습문제</h2>
+  <p>답을 아래 칸에 적어 두자. 적은 답은 이 브라우저에 저장되고, <b>답안 전체 복사</b>를 누르면 모든 답을 한 번에 복사할 수 있음. 해설은 4강이 열릴 때 이 페이지에 함께 추가됨. 1~4번은 필수, 5번은 도전 문제다.</p>
+  <div class="ex"><h4>문제 1 · 개념</h4><p>SO(3)가 덧셈에 대해서는 군이 아님을 2절의 네 조건 중 두 가지 이상이 깨지는 것으로 보여 보자. 그리고 이 사실 때문에 최적화의 업데이트 식 x ← x + Δx를 pose에 대해 어떻게 바꿔야 하는지 한두 문장으로 설명해 보자.</p><label for="a1">내 답</label><textarea id="a1"></textarea></div>
+  <div class="ex"><h4>문제 2 · 계산</h4><p>se(2)의 ξ = (ρ<sub>x</sub>, ρ<sub>y</sub>, θ) = (π, 0, π)를 exp로 SE(2)에 보내 최종 위치와 방향을 구해 보자. 그리고 이 결과를 "선속도 π m/s, 각속도 π rad/s로 1초 동안 달린 로봇"의 궤적으로 검산하자. 실험실에서 ρ<sub>x</sub>를 3.14, θ를 180°로 두고 확인해도 좋음.</p><label for="a2">내 답</label><textarea id="a2"></textarea></div>
+  <div class="ex"><h4>문제 3 · 함정</h4><p>누군가 pose 최적화 코드에서 야코비안은 왼쪽 섭동으로 [I, −(Rp + t)<sup>∧</sup>]를 쓰고, 업데이트는 T ← T·exp(δξ<sup>∧</sup>)로 했음. 이 코드가 우연히 잘 동작하는 경우는 언제이고, 틀리는 경우는 언제일까? 11절의 가우스-뉴턴 코드에서 업데이트 줄만 바꿔 돌린 결과와 연결해 설명해 보자.</p><label for="a3">내 답</label><textarea id="a3"></textarea></div>
+  <div class="ex"><h4>문제 4 · 함정</h4><p>"회전 벡터 φ<sub>1</sub>과 φ<sub>2</sub>가 있으면 exp(φ<sub>1</sub><sup>∧</sup>)·exp(φ<sub>2</sub><sup>∧</sup>) = exp((φ<sub>1</sub> + φ<sub>2</sub>)<sup>∧</sup>)이다"라는 주장이 맞는 경우와 틀리는 경우를 각각 예로 들어 보자. 리 괄호(3절)와 BCH 공식(7절)을 써서 이유를 설명하자.</p><label for="a4">내 답</label><textarea id="a4"></textarea></div>
+  <div class="ex"><h4>문제 5 · 도전</h4><p>(1) 오른쪽 섭동으로 SE(3)의 ∂(Tp)/∂δξ = [R, −R p<sup>∧</sup>]를 직접 유도해 보자. (2) 8절의 결과와 비교해, 같은 작은 회전을 월드 축으로 적은 δφ<sub>l</sub>과 몸체 축으로 적은 δφ<sub>r</sub> 사이에 δφ<sub>l</sub> = R·δφ<sub>r</sub>가 성립함을 보이자. 힌트: R·exp(δφ<sub>r</sub><sup>∧</sup>)·Rᵀ = exp((R·δφ<sub>r</sub>)<sup>∧</sup>)이다.</p><label for="a5">내 답</label><textarea id="a5"></textarea></div>
+  <div class="bar"><button class="btn pri" id="copyAns" type="button">답안 전체 복사</button><label class="done"><input type="checkbox" id="doneChk"> 이 강의 완료로 표시</label><span class="flash" id="ansMsg"></span></div>
+
+  <nav class="pn" id="pn" aria-label="이전 다음 강의"></nav>
+</article>
+<aside class="toc" id="toc" aria-label="목차"></aside>
+</div>
+
+<footer class="band foot"><div class="in"><span>Visual SLAM 강의노트 · 진도와 답안은 이 브라우저에만 저장됨.</span><a href="../index.html">홈으로</a></div></footer>
+
+<script src="../assets/app.js"></script>
+<script src="../assets/lesson-03.js"></script>
+<script>{ window.SLAM.lessonPage(3); }</script>
+</body>
+</html>

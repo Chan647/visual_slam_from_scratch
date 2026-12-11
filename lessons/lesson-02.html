@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>2강 회전 표현 · Visual SLAM 강의노트</title>
+<meta name="claude:search" content="Visual SLAM 강의노트 2강. 오일러각, 짐벌 락, 축-각과 로드리게스 공식, 쿼터니언과 slerp를 다루는 한국어 강의 페이지. 슬라이더로 돌려 보는 3D 회전 실험실, 예제 풀이, numpy 코드, 연습문제와 해설이 있음.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;700&family=Noto+Sans+KR:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -12,7 +13,7 @@
 <body data-root="../">
 <header class="top"><div class="top-in">
   <a class="logo" href="../index.html"><i></i>Visual SLAM 강의노트</a>
-  <nav class="menu" aria-label="주 메뉴"><a href="../index.html">홈</a><a href="../index.html#curriculum">커리큘럼</a><a href="../index.html#how">공부 방법</a><a href="lesson-01.html">1강</a><a href="lesson-02.html" aria-current="page">2강</a></nav>
+  <nav class="menu" aria-label="주 메뉴"><a href="../index.html">홈</a><a href="../index.html#curriculum">커리큘럼</a><a href="../index.html#how">공부 방법</a><a href="lesson-01.html">1강</a><a href="lesson-02.html" aria-current="page">2강</a><a href="lesson-03.html">3강</a></nav>
 </div></header>
 
 <div class="doc">
@@ -488,13 +489,62 @@ def quat_to_yaw(q):                         # 2절 공식을 쿼터니언으로 
   <p><b>다음 강 예고</b>: 회전 행렬의 집합 SO(3)와 강체 변환의 집합 SE(3)는 더하기가 안 되는 "휘어진" 공간이다. 이번 강의의 회전 벡터가 그 공간의 접선 방향(리 대수)이라는 사실, 그리고 exp와 log로 둘을 오가는 방법을 다룬다. 최적화에서 pose를 어떻게 "조금 고치는지"가 3강의 주제다.</p>
 
   <h2>연습문제</h2>
-  <p>답을 아래 칸에 적어 두자. 적은 답은 이 브라우저에 저장되고, <b>답안 전체 복사</b>를 누르면 모든 답을 한 번에 복사할 수 있음. 해설은 3강이 열릴 때 이 페이지에 함께 추가됨. 1~4번은 필수, 5번은 도전 문제다.</p>
+  <p>답을 아래 칸에 적어 두자. 적은 답은 이 브라우저에 저장되고, <b>답안 전체 복사</b>를 누르면 모든 답을 한 번에 복사할 수 있음. 해설은 이 절 아래에 접어 두었으니, 먼저 풀어 본 뒤 펼쳐 보자. 1~4번은 필수, 5번은 도전 문제다.</p>
   <div class="ex"><h4>문제 1 · 개념</h4><p>ROS 규약 오일러각 (roll, pitch, yaw) = (10°, 90°, 30°)인 자세와 (40°, 90°, 60°)인 자세는 같은가, 다른가? 행렬을 곱하지 말고 3절의 결과만으로 판단하고, 그 이유를 짐벌 락과 연결해 설명해 보자. 실험실로 확인해도 좋음.</p><label for="a1">내 답</label><textarea id="a1"></textarea></div>
   <div class="ex"><h4>문제 2 · 계산</h4><p>z축 기준 60° 회전을 쿼터니언 (w, x, y, z)로 적고, p' = q ⊗ (0, p) ⊗ q*로 점 p = (2, 0, 0)을 직접 돌려 보자. 결과를 1강의 Rz(60°)로 계산한 값과 비교하자.</p><label for="a2">내 답</label><textarea id="a2"></textarea></div>
   <div class="ex"><h4>문제 3 · ROS 연결</h4><p>어떤 노드가 받은 <code>geometry_msgs/Quaternion</code>이 x = 0, y = 0, z = 0.7071, w = 0.7071이다. (1) 이 자세의 yaw는 몇 도인가? (2) 이 값을 <code>Eigen::Quaterniond q(msg.x, msg.y, msg.z, msg.w)</code>로 옮기면 Eigen은 어떤 회전(축과 각도)으로 받아들이는가?</p><label for="a3">내 답</label><textarea id="a3"></textarea></div>
   <div class="ex"><h4>문제 4 · 함정</h4><p>로봇의 yaw 측정값 두 개가 170°와 −170°이다. 두 값을 그냥 평균 내면 왜 틀리는지 설명하고, 올바른 평균을 구하는 방법을 두 가지 제시해 보자. 하나는 각도 차이를 감싸는 방법, 하나는 쿼터니언(또는 단위벡터)을 쓰는 방법으로.</p><label for="a4">내 답</label><textarea id="a4"></textarea></div>
   <div class="ex"><h4>문제 5 · 도전</h4><p>q와 −q가 같은 점 회전 결과를 낸다는 것을 p' = q ⊗ p ⊗ q* 식으로 보여 보자. 그리고 q0 = (1, 0, 0, 0)과 q1 = −(cos 15°, 0, 0, sin 15°)를 내적 부호 확인 없이 slerp하면 실제 3D에서 어느 쪽으로 몇 도를 도는지 설명해 보자.</p><label for="a5">내 답</label><textarea id="a5"></textarea></div>
   <div class="bar"><button class="btn pri" id="copyAns" type="button">답안 전체 복사</button><label class="done"><input type="checkbox" id="doneChk"> 이 강의 완료로 표시</label><span class="flash" id="ansMsg"></span></div>
+
+  <h2>연습문제 해설</h2>
+  <p>각 문제를 눌러 펼침. 답만 맞히기보다 풀이의 근거가 본문 몇 절에서 나왔는지 함께 확인하는 것이 좋음.</p>
+  <details class="sol"><summary>문제 1 · 개념</summary>
+    <p>두 자세는 같음. 3절에서 pitch = +90°이면 회전 행렬에 roll과 yaw가 따로 나오지 않고 φ − ψ라는 차이로만 나온다는 것을 봤음. 두 조합의 차이를 구하면</p>
+<pre><code>(10°, 90°, 30°)  →  φ − ψ = 10° − 30° = −20°
+(40°, 90°, 60°)  →  φ − ψ = 40° − 60° = −20°</code></pre>
+    <p>차이가 같으므로 회전 행렬도 같고, 따라서 같은 자세다. 이것이 짐벌 락의 정의 그대로다. pitch가 90°이면 몸체 x축이 수직으로 서서 roll이 돌리는 축과 yaw가 돌리는 축이 같은 직선 위에 놓임. 그래서 roll을 30° 늘리고 yaw도 30° 늘리면 두 변화가 서로 상쇄되고, 세 숫자 중 하나가 쓸모없어져 자유도가 하나 사라짐. 실험실에서 <b>짐벌 락 만들기</b>를 누른 뒤 roll과 yaw를 같은 양만큼 움직여 보면 그림이 변하지 않는 것으로 확인할 수 있음.</p>
+  </details>
+  <details class="sol"><summary>문제 2 · 계산</summary>
+    <p>z축 기준 60°이므로 θ/2 = 30°이다. c = cos 30° = √3/2, s = sin 30° = 1/2로 두면</p>
+<pre><code>q  = (c, 0, 0, s) = (√3/2, 0, 0, 1/2)
+q* = (c, 0, 0, −s)</code></pre>
+    <p>먼저 q ⊗ (0, p)를 5절의 곱셈 공식으로 계산함. p = (2, 0, 0)이다.</p>
+<pre><code>스칼라부: c·0 − (0, 0, s)·(2, 0, 0) = 0
+벡터부:   c·(2, 0, 0) + 0·(0, 0, s) + (0, 0, s) × (2, 0, 0)
+        = (2c, 0, 0) + (0, 2s, 0) = (√3, 1, 0)</code></pre>
+    <p>여기에 q*를 오른쪽에서 곱함.</p>
+<pre><code>스칼라부: 0·c − (√3, 1, 0)·(0, 0, −s) = 0
+벡터부:   0·(0, 0, −s) + c·(√3, 1, 0) + (√3, 1, 0) × (0, 0, −s)
+        = (3/2, √3/2, 0) + (−s, √3 s, 0)
+        = (3/2 − 1/2,  √3/2 + √3/2,  0) = (1, √3, 0)</code></pre>
+    <p>스칼라부가 0으로 돌아왔고 결과는 p' = (1, √3, 0) ≈ (1, 1.732, 0)이다. Rz(60°)로 계산하면 (2cos 60°, 2sin 60°, 0) = (1, √3, 0)으로 같음. 길이도 √(1 + 3) = 2로 그대로 유지됨.</p>
+  </details>
+  <details class="sol"><summary>문제 3 · ROS 연결</summary>
+    <p>(1) ROS 메시지는 (x, y, z, w) 순서이므로 w = 0.7071, 벡터부 = (0, 0, 0.7071)이다. w = cos(θ/2) = 0.7071에서 θ/2 = 45°, θ = 90°이고 축은 z축. 따라서 yaw = 90°다. 10절의 quat_to_yaw 식으로도 atan2(2·0.7071·0.7071, 1 − 2·0.5) = atan2(1, 0) = 90°가 나옴.</p>
+    <p>(2) Eigen의 <code>Quaterniond</code> 생성자는 (w, x, y, z) 순서로 받으므로, <code>q(msg.x, msg.y, msg.z, msg.w)</code>는 w = 0, x = 0, y = 0.7071, z = 0.7071로 읽힘.</p>
+<pre><code>θ = 2·atan2(|v|, w) = 2·atan2(1, 0) = 180°
+n = v / |v| = (0, 0.7071, 0.7071) = (0, 1, 1)/√2</code></pre>
+    <p>즉 y축과 z축 사이 대각선을 축으로 180° 뒤집은 회전이 됨. 평면에서 왼쪽으로 90° 돈 로봇이 거꾸로 뒤집혀 옆으로 누운 자세로 바뀌는 셈이다. 에러도 경고도 나지 않으니, 메시지에서 Eigen으로 옮길 때는 <code>Quaterniond q(msg.w, msg.x, msg.y, msg.z)</code>로 쓰거나 tf2_eigen의 변환 함수를 쓰자.</p>
+  </details>
+  <details class="sol"><summary>문제 4 · 함정</summary>
+    <p>170°와 −170°는 둘 다 거의 뒤쪽(180°)을 보는 방향이고, 서로 20°밖에 떨어져 있지 않음. 그런데 숫자를 그냥 평균 내면 (170 + (−170))/2 = 0°, 즉 정반대인 앞쪽이 나옴. 각도는 360°마다 같은 값으로 돌아오는 원 위의 양인데, 평균을 직선 위의 숫자처럼 계산했기 때문이다.</p>
+    <p><b>방법 1, 차이를 감싸기</b>: 한 값을 기준으로 두고, 다른 값과의 차이를 −180°~180°로 감싼 뒤 절반만큼 이동함.</p>
+<pre><code>d = wrap(−170° − 170°) = wrap(−340°) = 20°
+평균 = 170° + d/2 = 180°</code></pre>
+    <p><b>방법 2, 단위벡터나 쿼터니언으로 평균 내기</b>: 각도를 원 위의 점 (cos, sin)으로 바꿔 평균 낸 뒤 다시 각도로 바꿈.</p>
+<pre><code>Σ cos = cos170° + cos(−170°) = −1.970,   Σ sin = sin170° + sin(−170°) = 0
+평균 = atan2(0, −1.970) = 180°</code></pre>
+    <p>쿼터니언으로 하면 q<sub>1</sub> = (cos 85°, 0, 0, sin 85°), q<sub>2</sub> = (cos 85°, 0, 0, −sin 85°)이고 내적이 cos²85° − sin²85° = cos 170° &lt; 0이다. 5절에서 본 대로 q<sub>2</sub>의 부호를 뒤집은 뒤 더하고 정규화하면 (0, 0, 0, 1), 즉 yaw 180°가 나옴. 부호를 맞추지 않고 더하면 (1, 0, 0, 0)인 0°가 나와 다시 틀림.</p>
+  </details>
+  <details class="sol"><summary>문제 5 · 도전</summary>
+    <p><b>q와 −q</b>: 켤레는 부호를 그대로 통과시키므로 (−q)* = −q*이다. 그리고 실수배는 쿼터니언 곱의 어느 위치에서든 밖으로 꺼낼 수 있음.</p>
+<pre><code>(−q) ⊗ p ⊗ (−q)* = (−q) ⊗ p ⊗ (−q*) = (−1)(−1) · q ⊗ p ⊗ q* = q ⊗ p ⊗ q*</code></pre>
+    <p>점 회전 결과가 완전히 같으므로 q와 −q는 같은 회전이다.</p>
+    <p><b>부호 확인 없는 slerp</b>: q<sub>1</sub> = −(cos 15°, 0, 0, sin 15°)는 z축 기준 30° 회전을 나타냄. 그런데 q<sub>0</sub> · q<sub>1</sub> = −cos 15° ≈ −0.966 &lt; 0이므로 4차원에서는 멀리 떨어진 쪽이다.</p>
+<pre><code>cosΩ = −cos15°   →   Ω = 165°</code></pre>
+    <p>slerp는 4차원 단위 구 위에서 165°짜리 호를 따라가고, 3D 회전 각도는 그 두 배인 330°만큼 변함. q<sub>1</sub>을 (cos 195°, 0, 0, sin 195°) = (cos(−165°), 0, 0, sin(−165°))로 보면, 보간 경로의 θ/2가 0°에서 −165°로 줄어듦. 따라서 3D에서는 z축 기준 <b>시계 방향으로 330°</b>를 돌아 +30°와 같은 자세에 도착함. 실제로 t = 0.5에서의 중간 자세는 z축 기준 −165°로, 원래 의도한 +15°와 정반대에 가까움. 내적 부호를 먼저 확인해 q<sub>1</sub>을 뒤집었다면 반시계 방향으로 30°만 돌았을 것이다.</p>
+  </details>
 
   <nav class="pn" id="pn" aria-label="이전 다음 강의"></nav>
 </article>
