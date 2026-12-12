@@ -13,7 +13,7 @@
 <body data-root="../">
 <header class="top"><div class="top-in">
   <a class="logo" href="../index.html"><i></i>Visual SLAM 강의노트</a>
-  <nav class="menu" aria-label="주 메뉴"><a href="../index.html">홈</a><a href="../index.html#curriculum">커리큘럼</a><a href="../index.html#how">공부 방법</a><a href="lesson-01.html">1강</a><a href="lesson-02.html">2강</a><a href="lesson-03.html" aria-current="page">3강</a></nav>
+  <nav class="menu" aria-label="주 메뉴"><a href="../index.html">홈</a><a href="../index.html#curriculum">커리큘럼</a><a href="../index.html#how">공부 방법</a><a href="lesson-02.html">2강</a><a href="lesson-03.html" aria-current="page">3강</a><a href="lesson-04.html">4강</a></nav>
 </div></header>
 
 <div class="doc">
@@ -540,13 +540,64 @@ int main() {
   <p><b>다음 강 예고</b>: 지금까지는 pose를 "하나의 값"으로 다뤘음. 하지만 센서는 잡음을 가지고 있고, SLAM이 추정하는 pose도 늘 불확실함. 4강에서는 확률과 가우시안, 공분산, 베이즈 규칙을 다루고, 칼만 필터가 어디서 나오는지 본다. pose의 불확실성을 표현할 때 6×6 공분산이 바로 이 강의의 δξ 위에 정의된다는 점에서 두 강의가 이어짐.</p>
 
   <h2>연습문제</h2>
-  <p>답을 아래 칸에 적어 두자. 적은 답은 이 브라우저에 저장되고, <b>답안 전체 복사</b>를 누르면 모든 답을 한 번에 복사할 수 있음. 해설은 4강이 열릴 때 이 페이지에 함께 추가됨. 1~4번은 필수, 5번은 도전 문제다.</p>
+  <p>답을 아래 칸에 적어 두자. 적은 답은 이 브라우저에 저장되고, <b>답안 전체 복사</b>를 누르면 모든 답을 한 번에 복사할 수 있음. 해설은 이 절 아래에 접어 두었으니, 먼저 풀어 본 뒤 펼쳐 보자. 1~4번은 필수, 5번은 도전 문제다.</p>
   <div class="ex"><h4>문제 1 · 개념</h4><p>SO(3)가 덧셈에 대해서는 군이 아님을 2절의 네 조건 중 두 가지 이상이 깨지는 것으로 보여 보자. 그리고 이 사실 때문에 최적화의 업데이트 식 x ← x + Δx를 pose에 대해 어떻게 바꿔야 하는지 한두 문장으로 설명해 보자.</p><label for="a1">내 답</label><textarea id="a1"></textarea></div>
   <div class="ex"><h4>문제 2 · 계산</h4><p>se(2)의 ξ = (ρ<sub>x</sub>, ρ<sub>y</sub>, θ) = (π, 0, π)를 exp로 SE(2)에 보내 최종 위치와 방향을 구해 보자. 그리고 이 결과를 "선속도 π m/s, 각속도 π rad/s로 1초 동안 달린 로봇"의 궤적으로 검산하자. 실험실에서 ρ<sub>x</sub>를 3.14, θ를 180°로 두고 확인해도 좋음.</p><label for="a2">내 답</label><textarea id="a2"></textarea></div>
   <div class="ex"><h4>문제 3 · 함정</h4><p>누군가 pose 최적화 코드에서 야코비안은 왼쪽 섭동으로 [I, −(Rp + t)<sup>∧</sup>]를 쓰고, 업데이트는 T ← T·exp(δξ<sup>∧</sup>)로 했음. 이 코드가 우연히 잘 동작하는 경우는 언제이고, 틀리는 경우는 언제일까? 11절의 가우스-뉴턴 코드에서 업데이트 줄만 바꿔 돌린 결과와 연결해 설명해 보자.</p><label for="a3">내 답</label><textarea id="a3"></textarea></div>
   <div class="ex"><h4>문제 4 · 함정</h4><p>"회전 벡터 φ<sub>1</sub>과 φ<sub>2</sub>가 있으면 exp(φ<sub>1</sub><sup>∧</sup>)·exp(φ<sub>2</sub><sup>∧</sup>) = exp((φ<sub>1</sub> + φ<sub>2</sub>)<sup>∧</sup>)이다"라는 주장이 맞는 경우와 틀리는 경우를 각각 예로 들어 보자. 리 괄호(3절)와 BCH 공식(7절)을 써서 이유를 설명하자.</p><label for="a4">내 답</label><textarea id="a4"></textarea></div>
   <div class="ex"><h4>문제 5 · 도전</h4><p>(1) 오른쪽 섭동으로 SE(3)의 ∂(Tp)/∂δξ = [R, −R p<sup>∧</sup>]를 직접 유도해 보자. (2) 8절의 결과와 비교해, 같은 작은 회전을 월드 축으로 적은 δφ<sub>l</sub>과 몸체 축으로 적은 δφ<sub>r</sub> 사이에 δφ<sub>l</sub> = R·δφ<sub>r</sub>가 성립함을 보이자. 힌트: R·exp(δφ<sub>r</sub><sup>∧</sup>)·Rᵀ = exp((R·δφ<sub>r</sub>)<sup>∧</sup>)이다.</p><label for="a5">내 답</label><textarea id="a5"></textarea></div>
   <div class="bar"><button class="btn pri" id="copyAns" type="button">답안 전체 복사</button><label class="done"><input type="checkbox" id="doneChk"> 이 강의 완료로 표시</label><span class="flash" id="ansMsg"></span></div>
+
+  <h2>연습문제 해설</h2>
+  <p>각 문제를 눌러 펼침. 답만 맞히기보다 풀이의 근거가 본문 몇 절에서 나왔는지 함께 확인하는 것이 좋음.</p>
+  <details class="sol"><summary>문제 1 · 개념</summary>
+    <p>덧셈을 연산으로 두면 2절의 네 조건 중 세 가지가 깨진다.</p>
+    <ul>
+      <li><b>닫힘</b>: I + I = 2I는 (2I)ᵀ(2I) = 4I ≠ I이고 행렬식이 8이라 회전 행렬이 아님. 두 원소를 더한 결과가 집합 밖으로 나감.</li>
+      <li><b>항등원</b>: 덧셈의 항등원은 영행렬 0인데, det 0 = 0이라 SO(3)에 들어 있지 않음.</li>
+      <li><b>역원</b>: R의 덧셈 역원은 −R인데, 3×3에서 det(−R) = (−1)³·det R = −1이라 회전 행렬이 아님(반사가 섞인 행렬).</li>
+    </ul>
+    <p>결합법칙만 살아남는다. 그래서 업데이트 x ← x + Δx를 pose에 그대로 쓸 수 없고, 변화량을 리 대수의 벡터 δ로 계산한 뒤 exp로 리 군에 보내 <b>곱해서</b> 바꿔야 함. 왼쪽 섭동이면 R ← exp(δφ<sup>∧</sup>)·R, T ← exp(δξ<sup>∧</sup>)·T이다(9절).</p>
+  </details>
+  <details class="sol"><summary>문제 2 · 계산</summary>
+    <p>θ = π이므로 6절의 SE(2) 야코비안은</p>
+<pre><code>sinθ/θ = 0,   (1 − cosθ)/θ = 2/π
+
+J = [ 0     −2/π ]        t = J · (π, 0) = (0, 2)
+    [ 2/π    0   ]</code></pre>
+    <p>최종 자세는 위치 (0, 2), 방향 θ = 180°다. 로봇은 왼쪽(+y)으로 2 m 떨어진 곳에서 처음과 정반대를 보고 있음.</p>
+    <p><b>검산</b>: 선속도 v = π m/s, 각속도 ω = π rad/s이면 회전 반지름은 v/ω = 1 m이고, 1초 동안 π rad, 즉 반 바퀴를 돈다. 원점에서 +x를 보고 출발해 중심이 (0, 1)인 반지름 1 m 원을 반 바퀴 돌면 (0, 2)에 도착하고 −x를 봄. 6절의 원호 오도메트리 식으로도 t = (v/ω·sin π, v/ω·(1 − cos π)) = (0, 2)가 나와 같음. ρ를 그대로 이동으로 쓴 [R(θ), ρ]는 위치를 (π, 0)으로 잡으니 실제와 약 3.72 m나 어긋난다.</p>
+  </details>
+  <details class="sol"><summary>문제 3 · 함정</summary>
+    <p>왼쪽 섭동 야코비안은 "δξ를 월드 좌표에서 T 앞에 곱했을 때" 잔차가 어떻게 변하는지를 계산한 것이다. 그런데 업데이트를 T·exp(δξ<sup>∧</sup>)로 하면 같은 숫자 δξ가 몸체 좌표에서 T 뒤에 곱해짐. 두 업데이트 사이에는</p>
+<pre><code>T · exp(δξ^) = exp( (Ad_T · δξ)^ ) · T</code></pre>
+    <p>관계가 있으므로, 실제로 적용되는 왼쪽 변화량은 계산한 δξ가 아니라 Ad<sub>T</sub>·δξ다. Ad<sub>T</sub>는 T의 회전 R과 이동 t로 만든 6×6 행렬이라 T = I일 때만 단위행렬이 된다.</p>
+    <ul>
+      <li><b>우연히 맞는 경우</b>: 현재 추정 T가 I(또는 그에 아주 가까움)일 때. 11절 가우스-뉴턴 코드처럼 T = I에서 시작하면 첫 반복은 두 방식이 정확히 같아서 잔차가 똑같이 줄어든다.</li>
+      <li><b>틀리는 경우</b>: 첫 업데이트로 T가 I에서 멀어진 뒤부터. 회전이 클수록 방향이 돌아간 변화를 적용하고, 이동 t가 클수록 회전 성분이 이동 성분으로 새어 들어감. 업데이트 줄만 바꿔 돌리면 첫 반복의 비용은 같고, 그다음부터 비용이 줄지 않거나 오히려 커지며 발산한다. 12절 체크리스트의 첫 줄 증상과 같다.</li>
+    </ul>
+    <p>답이 참값 근처의 작은 pose라면 느리게라도 수렴하는 것처럼 보일 수 있어서 더 위험함. 섭동 방향은 야코비안과 업데이트를 반드시 짝으로 맞춰야 한다.</p>
+  </details>
+  <details class="sol"><summary>문제 4 · 함정</summary>
+    <p><b>맞는 경우</b>: φ<sub>1</sub>과 φ<sub>2</sub>가 같은 축(평행)일 때. 예를 들어 z축 30° 회전과 z축 60° 회전을 이어 붙이면 z축 90° 회전이고, 이는 exp((φ<sub>1</sub> + φ<sub>2</sub>)<sup>∧</sup>)와 같음. 리 괄호 [φ<sub>1</sub><sup>∧</sup>, φ<sub>2</sub><sup>∧</sup>] = (φ<sub>1</sub> × φ<sub>2</sub>)<sup>∧</sup>가 0이라 BCH 공식의 모든 괄호 항이 사라지고 A + B만 남는다.</p>
+    <p><b>틀리는 경우</b>: 축이 다를 때. φ<sub>1</sub> = (90°, 0, 0), φ<sub>2</sub> = (0, 90°, 0)이면 numpy로 계산해 보면</p>
+<pre><code>exp(φ1^)·exp(φ2^)   →  축 (1, 1, 1)/√3,  각도 120°
+exp((φ1 + φ2)^)     →  축 (1, 1, 0)/√2,  각도 127.3°   (= 90°·√2)</code></pre>
+    <p>축도 각도도 다르다. 외적 φ<sub>1</sub> × φ<sub>2</sub>가 z 방향이라 BCH의 ½[A, B] 항이 z 성분을 만들어 내고, 그 결과 곱의 회전축이 z 쪽으로 기울어짐. 축이 다르더라도 두 회전이 아주 작으면 괄호 항이 2차 이상으로 작아서 근사적으로는 성립함. 이것이 섭동 모델이 작은 δ에 대해서만 1차 근사를 쓰는 이유다.</p>
+  </details>
+  <details class="sol"><summary>문제 5 · 도전</summary>
+    <p>(1) 오른쪽 섭동에 exp(δξ<sup>∧</sup>) ≈ I + δξ<sup>∧</sup>를 쓰면</p>
+<pre><code>T · exp(δξ^) · p ≈ T (I + δξ^) p = Tp + T (δξ^ p)
+
+δξ^ p = δφ × p + δρ = δρ − p^ δφ          (동차 좌표의 앞 세 성분)
+T (δξ^ p)의 앞 세 성분 = R (δρ − p^ δφ)    (방향 벡터라 t는 더해지지 않음)
+
+∂(Tp)/∂δξ = [ R,  −R p^ ]                  (ξ = (ρ, φ) 순서)</code></pre>
+    <p>4번째 동차 성분은 0이라 이동 t가 끼어들지 않는다는 점이 왼쪽 섭동과 다름.</p>
+    <p>(2) 같은 작은 회전을 몸체 축으로 적은 δφ<sub>r</sub>을 오른쪽에 곱한 것은, 힌트의 식을 쓰면 다음처럼 왼쪽 곱으로 바뀜.</p>
+<pre><code>R · exp(δφr^) = R · exp(δφr^) · Rᵀ · R = exp( (R δφr)^ ) · R</code></pre>
+    <p>따라서 월드 축으로 적은 같은 회전은 δφ<sub>l</sub> = R·δφ<sub>r</sub>이다. 야코비안으로도 맞는지 확인하면, 8절의 왼쪽 결과에 대입해 −(Rp)<sup>∧</sup>R δφ<sub>r</sub> = −R p<sup>∧</sup>Rᵀ R δφ<sub>r</sub> = −R p<sup>∧</sup> δφ<sub>r</sub>이 되어 오른쪽 섭동 결과와 정확히 같다(여기서 (Rp)<sup>∧</sup> = R p<sup>∧</sup> Rᵀ를 썼음). 같은 변화를 어느 좌표로 적느냐의 차이일 뿐이라는 뜻이다.</p>
+  </details>
 
   <nav class="pn" id="pn" aria-label="이전 다음 강의"></nav>
 </article>
