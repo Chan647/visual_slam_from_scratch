@@ -16,7 +16,7 @@ window.SLAM = (() => {
     { n: 12, p: 3, t: "백엔드와 포즈 그래프", s: "백엔드", d: "슬라이딩 윈도우, 마지널라이제이션, 포즈 그래프", open: true },
     { n: 13, p: 3, t: "루프 클로저", s: "루프 클로저", d: "BoW, place recognition, 전역 최적화", open: true },
     { n: 14, p: 3, t: "VIO", s: "VIO", d: "IMU 사전적분, 느슨한 결합과 강한 결합", open: true },
-    { n: 15, p: 3, t: "ORB-SLAM3 코드 리딩", s: "ORB-SLAM3", d: "스레드 구조, 아틀라스, 실데이터 실행" }
+    { n: 15, p: 3, t: "ORB-SLAM3 코드 리딩", s: "ORB-SLAM3", d: "스레드 구조, 아틀라스, 실데이터 실행", open: true }
   ];
   const PARTS = { 1: "수학 기초", 2: "카메라 기하", 3: "SLAM 시스템" };
   const store = {
