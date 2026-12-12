@@ -1,0 +1,651 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>14강 VIO: 시각-관성 오도메트리 · Visual SLAM 강의노트</title>
+<meta name="claude:search" content="Visual SLAM 강의노트 14강. VIO(시각-관성 오도메트리): IMU 측정 모델(자이로, 가속도계, 비력과 중력), 잡음 밀도와 바이어스 랜덤 워크, 관성 항법의 오차 성장과 중력 누설, 카메라-IMU 외부 파라미터와 시간 오프셋, 느슨한 결합과 강한 결합, 필터 기반(MSCKF)과 최적화 기반(VINS-Mono, OKVIS, ORB-SLAM3), IMU 사전적분(ΔR, Δv, Δp)의 유도와 공분산 전파, 바이어스 1차 보정, IMU 잔차, 관측 불가능한 4개 방향, 시각-관성 초기화를 다루는 한국어 강의 페이지. 관성 항법 실험실, 손 계산 예제, numpy로 만든 IMU 적분, 사전적분, 스케일과 중력 정렬 코드, 연습문제가 있음.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;700&family=Noto+Sans+KR:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-root="../">
+<header class="top"><div class="top-in">
+  <a class="logo" href="../index.html"><i></i>Visual SLAM 강의노트</a>
+  <nav class="menu" aria-label="주 메뉴"><a href="../index.html">홈</a><a href="../index.html#curriculum">커리큘럼</a><a href="../index.html#how">공부 방법</a><a href="lesson-13.html">13강</a><a href="lesson-14.html" aria-current="page">14강</a></nav>
+</div></header>
+
+<div class="doc">
+
+<article>
+  <p class="crumb"><a href="../index.html#curriculum">커리큘럼</a> › 파트 3 · SLAM 시스템 › 14강</p>
+  <h1>VIO: 시각-관성 오도메트리</h1>
+  <p class="lede">카메라와 IMU는 서로의 약점을 정확히 메운다. 단안 카메라는 스케일을 모르고, 빠르게 움직이면 영상이 흐려지며, 흰 벽 앞에서는 특징점을 잃는다. IMU는 스케일이 있는 가속도와 중력 방향을 1초에 수백 번 재지만, 그것만 적분하면 몇 초 만에 수 m씩 틀어진다. 카메라는 IMU의 드리프트를 붙잡아 주고, IMU는 카메라가 놓치는 빠른 움직임과 스케일, 중력 방향을 채워 준다. 이 둘을 함께 추정하는 것이 VIO(visual-inertial odometry)이고, 오늘날 스마트폰 AR, 드론, 헤드셋의 위치 추정은 거의 모두 VIO다. 이 강의는 IMU가 무엇을 재고 어떻게 틀리는지에서 시작해, 키프레임 사이의 IMU 측정 수백 개를 하나의 상대 운동 측정으로 묶는 사전적분, 그것을 12강의 백엔드에 넣는 방법, VIO에서 관측할 수 없는 네 방향, 그리고 시스템을 처음 켤 때 스케일과 중력을 찾는 초기화까지 다룬다.</p>
+
+  <div class="goal">
+    <div><b>이 강의를 마치면</b><ul>
+      <li>자이로와 가속도계의 측정 모델을 쓰고, 가속도계가 중력을 재는 이유를 설명함</li>
+      <li>데이터시트의 잡음 밀도와 바이어스 랜덤 워크를 이산 시간 표준편차로 바꿈</li>
+      <li>IMU만 적분할 때 가속도 바이어스, 기울기 오차, 자이로 바이어스가 오차를 t², t², t³로 키우는 이유를 설명함</li>
+      <li>느슨한 결합과 강한 결합, 필터와 최적화의 차이를 설명함</li>
+      <li>사전적분 ΔR, Δv, Δp를 유도하고, 상태와의 관계식과 IMU 잔차를 씀</li>
+      <li>사전적분의 공분산을 전파하고, 바이어스가 바뀔 때 1차 보정으로 다시 적분을 피함</li>
+      <li>VIO에서 관측할 수 없는 네 방향(위치 3, yaw 1)과 관측할 수 있는 스케일, roll, pitch를 구별함</li>
+      <li>단안 SfM과 사전적분으로 스케일, 중력, 속도를 푸는 초기화 과정을 설명함</li>
+    </ul></div>
+    <div><b>준비물</b><p>3강의 SO(3) 지수 사상과 오른쪽 야코비안, 4강의 공분산 전파와 칼만 필터, 5강의 가우스-뉴턴, 11강의 단안 초기화와 스케일, 12강의 슬라이딩 윈도우, 마지널라이제이션, FEJ.</p><b>예상 시간</b><p>읽기 2시간 30분, 예제와 코드 1시간 30분, 연습문제 1시간</p></div>
+  </div>
+
+  <div class="lab">
+    <div class="fig" role="img" aria-label="8자 길을 달리는 로봇의 참 경로와 IMU 적분으로 추정한 경로, 그리고 시간에 따른 위치 오차 그래프"><svg id="svg14"></svg></div>
+    <div class="panel">
+      <div class="res"><b>위치 오차</b><span class="big" id="res14"></span></div>
+      <div class="ctl"><label for="ba14">가속도 바이어스 <output id="ba14o"></output></label><input type="range" id="ba14" min="0" max="0.2" step="0.01" value="0.05"></div>
+      <div class="ctl"><label for="bg14">자이로 바이어스 <output id="bg14o"></output></label><input type="range" id="bg14" min="0" max="2" step="0.1" value="0.3"></div>
+      <div class="ctl"><label for="tilt14">중력 방향(기울기) 오차 <output id="tilt14o"></output></label><input type="range" id="tilt14" min="0" max="2" step="0.1" value="0.3"></div>
+      <div class="ctl"><label for="T14">달린 시간 <output id="T14o"></output></label><input type="range" id="T14" min="5" max="30" step="1" value="15"></div>
+      <div class="bar" style="margin-top:0"><button class="btn" id="cam14" type="button" aria-pressed="false">카메라 결합 끔</button><button class="btn" id="out14" type="button" aria-pressed="false">4초 가림 끔</button><button class="btn" id="bias14" type="button" aria-pressed="false">바이어스 추정 끔</button><button class="btn" id="reset14" type="button">처음으로</button></div>
+    </div>
+  </div>
+  <div class="mats" id="mats14"></div>
+  <p class="cap">실험실: 로봇이 6 m × 3.6 m 8자 길을 달린다. 100 Hz IMU의 가속도(몸체 좌표)와 각속도에 바이어스와 작은 잡음을 섞고, 출발점의 위치, 속도, 방향만 알려 준 채 적분한다. 처음 상태(가속도 바이어스 0.05 m/s², 자이로 바이어스 0.3°/s, 기울기 0.3°, 15 s)에서 끝 위치는 6.4 m 틀어진다. 기울기를 0으로 두면 9 cm로 줄어든다. 범인은 바이어스가 아니라 0.3°의 기울기다. 중력 9.81 m/s²의 0.5%가 수평 가속도로 새어 들어가고, 그것이 t²로 쌓인다(4절). 가속도 바이어스만 남기면 0.5 m인데, 몸체 좌표의 바이어스가 로봇이 도는 동안 방향을 바꿔 가며 일부 상쇄되기 때문이다. 시간을 30 s로 늘리면 오차는 약 4배(25 m)가 된다. <b>카메라 결합</b>을 켜면 0.25 s마다 카메라가 위치, 속도, 방향을 바로잡아 오차가 7 cm 안에 머문다. 여기에 <b>4초 가림</b>을 켜면 카메라가 4초 동안 아무것도 못 보는 구간(노랑)을 IMU만으로 버텨야 하는데, 최대 오차가 23 cm다. <b>바이어스 추정</b>까지 켜면, 카메라가 보이는 동안 VIO가 바이어스와 중력 방향을 함께 추정해 두었다가(이 모형은 90%를 맞힌다고 가정) 가림 구간에서 빼 주므로 최대 오차가 9 cm로 준다. VIO가 바이어스를 상태에 넣고 계속 추정하는 이유가 이것이다.</p>
+
+  <h2>1. 왜 IMU를 함께 쓰는가</h2>
+  <p>지금까지 다룬 시각 SLAM은 카메라 하나로 많은 일을 해냈지만 몇 가지 근본적인 약점이 있다.</p>
+  <ul>
+    <li><b>스케일</b>: 단안 카메라는 거리의 절대 크기를 모른다(9강, 11강). 초기화 때 임의로 정한 스케일은 서서히 드리프트하고(13강 9절), 지도에서 "1"이 몇 m인지 알려면 다른 정보가 있어야 한다.</li>
+    <li><b>빠른 움직임</b>: 고개를 빨리 돌리면 영상이 흐려지고, 프레임 사이에 시점이 크게 바뀌어 매칭이 실패한다. 카메라는 초당 20~30장을 찍을 뿐이다.</li>
+    <li><b>질감 없는 장면</b>: 흰 벽, 어두운 복도, 강한 역광에서는 특징점이 거의 없다. 몇 초만 트래킹을 잃어도 지도를 이어 붙이기 어렵다.</li>
+    <li><b>중력 방향</b>: 카메라만으로는 어느 쪽이 "아래"인지 모른다. 드론 제어나 AR에서 바닥을 평평하게 그리려면 중력 방향이 꼭 필요하다.</li>
+  </ul>
+  <p>IMU(관성 측정 장치)는 이 네 가지를 모두 갖고 있다. 가속도계는 m/s² 단위의 가속도를 재니 스케일이 있고, 정지해 있어도 중력을 재니 아래쪽이 어디인지 안다. 자이로는 각속도를 초당 수백~수천 번 재니 빠른 회전도 놓치지 않으며, 장면의 질감과도 상관없다. 반대로 IMU의 약점은 카메라가 메운다. IMU는 가속도를 두 번, 각속도를 한 번 적분해야 위치와 방향이 나오는데, 측정의 작은 오차가 적분을 거치며 걷잡을 수 없이 커진다(4절). 카메라는 고정된 랜드마크를 기준으로 위치를 재니, 오차가 쌓이는 속도가 훨씬 느리다.</p>
+  <p>두 센서를 함께 쓰면 단순히 둘을 평균 내는 것 이상의 일이 일어난다. 카메라가 보는 랜드마크가 IMU의 바이어스를 관측 가능하게 만들고, IMU의 가속도가 단안 카메라의 스케일을 관측 가능하게 만든다. 서로가 서로의 숨은 변수를 드러내는 것이다. 이 강의는 이 결합을 최적화 기반 백엔드(12강) 위에서 구현하는 표준적인 방법을 따라간다.</p>
+
+  <h2>2. IMU가 재는 것</h2>
+  <h3>1) 좌표계와 표기</h3>
+  <p>IMU는 자기 몸체 좌표계 b에서 잰다. 월드 좌표계 w는 z축이 중력의 반대 방향(위)을 향하도록 잡고, 중력 가속도는 g<sub>w</sub> = (0, 0, −9.81) m/s²이다. 몸체의 자세는 R<sub>wb</sub>(몸체 → 월드 회전), 위치는 p<sub>wb</sub>, 속도는 v<sub>wb</sub>(월드 좌표)로 쓰고, 혼동이 없으면 아래 첨자를 줄여 R, p, v로 쓴다. 3강의 표기 그대로다.</p>
+  <h3>2) 자이로</h3>
+  <p>자이로는 몸체의 각속도를 몸체 좌표에서 잰다. 측정 모델은 다음과 같다.</p>
+<pre><code>ω̃(t) = ω_b(t) + b_g(t) + n_g(t)
+
+ω_b : 참 각속도 (몸체 좌표), R의 시간 변화 Ṙ = R [ω_b]× 를 만듦
+b_g : 자이로 바이어스 (천천히 변함)
+n_g : 백색 잡음</code></pre>
+  <h3>3) 가속도계와 비력</h3>
+  <p>가속도계는 이름과 달리 가속도 자체가 아니라 <b>비력</b>(specific force)을 잰다. 가속도계 안에는 스프링에 매달린 작은 질량이 있고, 질량이 밀리는 정도를 잰다. 책상 위에 가만히 놓인 가속도계를 생각하자. 가속도는 0이지만 질량은 중력 때문에 아래로 처지고, 이것은 위쪽으로 9.81 m/s²로 가속할 때와 구별할 수 없다(등가 원리). 반대로 자유 낙하하는 가속도계는 가속도가 −9.81 m/s²인데도 질량이 전혀 처지지 않아 0을 읽는다. 그래서 가속도계가 읽는 값은 "참 가속도에서 중력을 뺀 것"을 몸체 좌표로 나타낸 것이다.</p>
+<pre><code>ã(t) = R(t)ᵀ ( a_w(t) − g_w ) + b_a(t) + n_a(t)
+
+a_w : 참 가속도 (월드 좌표) = p̈
+g_w : 중력 (0, 0, −9.81)
+정지 상태: a_w = 0  →  ã = Rᵀ (0, 0, +9.81)   (위쪽 9.81을 읽음)</code></pre>
+  <p>이 식에서 두 가지 중요한 사실이 나온다. 첫째, 정지해 있을 때 가속도계가 읽는 방향이 곧 몸체 좌표에서의 "위쪽"이므로 roll과 pitch(기울기)를 알 수 있다. 수평계와 같다. 그러나 수직축 주위의 회전(yaw)은 중력 방향을 바꾸지 않으니 알 수 없다. 12절의 관측 가능성과 직결되는 사실이다. 둘째, 위치를 구하려면 측정에서 중력을 빼야 하는데, 그러려면 자세 R을 정확히 알아야 한다. 자세가 조금만 틀려도 9.81이라는 큰 값의 일부가 엉뚱한 방향의 가속도로 남는다. 이것이 4절의 중력 누설이다.</p>
+
+  <h2>3. 잡음과 바이어스</h2>
+  <h3>1) 백색 잡음과 잡음 밀도</h3>
+  <p>IMU 데이터시트는 백색 잡음의 크기를 <b>잡음 밀도</b>로 준다. 자이로는 rad/s/√Hz(또는 °/√h, 각도 랜덤 워크), 가속도계는 m/s²/√Hz(또는 m/s/√h, 속도 랜덤 워크) 단위다. 연속 시간 백색 잡음은 분산이 무한대인 이상화라서 "단위 대역폭당 세기"로 나타낸다. 샘플링 주기 Δt로 이산화하면 샘플 하나의 표준편차는 다음과 같다.</p>
+<pre><code>σ_d = σ_c / √Δt        (σ_c: 잡음 밀도, Δt: 샘플 간격)
+
+예: σ_c = 2.0×10⁻³ m/s²/√Hz, 200 Hz (Δt = 0.005 s)  →  σ_d = 2.0×10⁻³ × √200 = 0.028 m/s²</code></pre>
+  <p>샘플링을 빨리 할수록 샘플 하나는 더 시끄러워 보이지만, 같은 시간 동안 적분하면 더 많은 샘플이 평균되어 결과는 같다. 적분한 각도의 표준편차는 σ<sub>c</sub>√t, 적분한 속도의 표준편차도 σ<sub>c</sub>√t로 커진다. 그래서 "랜덤 워크"라는 이름이 붙었다.</p>
+  <h3>2) 바이어스와 바이어스 랜덤 워크</h3>
+  <p>바이어스는 측정에 더해지는 느리게 변하는 오프셋이다. 켤 때마다 값이 다르고(turn-on bias), 온도에 따라 변하고, 켜져 있는 동안에도 천천히 떠돈다. VIO는 바이어스를 상수가 아니라 랜덤 워크로 모델링한다.</p>
+<pre><code>ḃ_g = n_bg,    ḃ_a = n_ba        (n_bg, n_ba: 백색 잡음, 밀도 σ_bg, σ_ba)
+
+이산화: b_{k+1} = b_k + σ_b √Δt · N(0, 1)</code></pre>
+  <p>바이어스 랜덤 워크 밀도는 VIO가 바이어스를 얼마나 빨리 바뀌도록 허용할지를 정한다. 너무 작게 잡으면 실제로 변하는 바이어스를 따라가지 못하고, 너무 크게 잡으면 바이어스 추정이 잡음에 흔들린다.</p>
+  <h3>3) 실제 값</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>항목</th><th>EuRoC 데이터셋 (ADIS16448)</th><th>스마트폰급 MEMS (대략)</th></tr></thead>
+    <tbody>
+      <tr><td>자이로 잡음 밀도</td><td>1.7×10⁻⁴ rad/s/√Hz</td><td>약 10⁻³ rad/s/√Hz</td></tr>
+      <tr><td>가속도계 잡음 밀도</td><td>2.0×10⁻³ m/s²/√Hz</td><td>약 10⁻² m/s²/√Hz</td></tr>
+      <tr><td>자이로 바이어스 랜덤 워크</td><td>1.9×10⁻⁵ rad/s²/√Hz</td><td>약 10⁻⁴</td></tr>
+      <tr><td>가속도계 바이어스 랜덤 워크</td><td>3.0×10⁻³ m/s³/√Hz</td><td>약 10⁻³~10⁻²</td></tr>
+      <tr><td>켤 때 바이어스</td><td>자이로 0.1°/s 안팎</td><td>자이로 0.5°/s, 가속도 0.05 m/s² 정도까지</td></tr>
+    </tbody>
+  </table></div>
+  <p>데이터시트 값은 이상적인 조건에서 잰 것이라, VIO 설정에는 보통 몇 배 키워서 넣는다. 진동, 온도 변화, 모델링하지 않은 오차(축 정렬, 스케일 인자)를 흡수하기 위해서다. VINS-Mono와 ORB-SLAM3의 EuRoC 설정 파일도 데이터시트보다 큰 값을 쓴다. 정확한 값을 얻고 싶으면 IMU를 몇 시간 정지시켜 기록하고 <b>앨런 분산</b>(Allan variance) 그래프를 그린다. 평균 시간 τ에 대한 앨런 편차를 로그-로그로 그리면 기울기 −½인 구간에서 잡음 밀도를, 기울기 +½인 구간에서 바이어스 랜덤 워크를 읽을 수 있다(kalibr_allan, allan_variance_ros 같은 도구).</p>
+
+  <h2>4. IMU만으로 적분하기: 관성 항법</h2>
+  <h3>1) 운동 방정식</h3>
+  <p>측정 모델을 뒤집으면 IMU 측정으로 상태를 전파하는 운동 방정식이 나온다.</p>
+<pre><code>Ṙ = R [ ω̃ − b_g − n_g ]×
+v̇ = R ( ã − b_a − n_a ) + g_w
+ṗ = v</code></pre>
+  <p>샘플 간격 Δt 동안 측정이 일정하다고 보고 적분하면 이산식이 된다. 회전은 3강의 지수 사상으로 정확하게, 속도와 위치는 등가속도 운동으로 적분한다.</p>
+<pre><code>R_{k+1} = R_k Exp( (ω̃_k − b_g) Δt )
+v_{k+1} = v_k + ( R_k (ã_k − b_a) + g_w ) Δt
+p_{k+1} = p_k + v_k Δt + ½ ( R_k (ã_k − b_a) + g_w ) Δt²</code></pre>
+  <p>중간값 적분(midpoint)이나 룽게-쿠타를 쓰면 더 정확하지만, 200 Hz 정도에서는 차이가 작아 대부분의 VIO가 이 식이나 중간값 적분을 쓴다. VINS-Mono는 중간값 적분을 쓴다.</p>
+  <h3>2) 오차는 얼마나 빨리 자라는가</h3>
+  <p>각 오차원이 위치 오차를 어떻게 키우는지 따로 보자. 다른 오차는 없다고 가정한다.</p>
+  <ul>
+    <li><b>가속도 바이어스</b> b<sub>a</sub>: 가속도에 상수 오차가 더해지니 속도 오차는 b<sub>a</sub>t, 위치 오차는 ½b<sub>a</sub>t²이다. 0.05 m/s²이면 10 s 뒤 2.5 m다.</li>
+    <li><b>기울기 오차</b> θ: 자세가 θ만큼 기울어 있으면 중력을 뺄 때 g sinθ ≈ gθ만큼의 수평 가속도가 남는다. 위치 오차는 ½gθt²이다. 1°면 0.17 m/s²라서 10 s 뒤 8.6 m다. 같은 t²이지만 g가 크기 때문에 아주 작은 기울기도 큰 가속도 바이어스와 맞먹는다. 이것이 <b>중력 누설</b>이다.</li>
+    <li><b>자이로 바이어스</b> b<sub>g</sub>: 기울기가 θ(t) = b<sub>g</sub>t로 커진다. 이것이 중력 누설을 일으키니 가속도 오차는 g b<sub>g</sub>t, 위치 오차는 g b<sub>g</sub>t³/6이다. 0.5°/s면 10 s 뒤 14 m, 30 s 뒤에는 이론상 380 m가 넘는다.</li>
+    <li><b>백색 잡음</b>: 속도 오차는 √t로, 위치 오차는 t<sup>3/2</sup>로 자란다. 가속도 잡음만 보면 위치 표준편차는 σ<sub>c</sub>t<sup>3/2</sup>/√3이다. 바이어스보다 훨씬 느리다.</li>
+  </ul>
+  <p>15절 1)의 코드가 이 오차들을 직접 적분해 보여 준다. 결론은 분명하다. 소비자용 IMU만으로는 몇 초가 한계다. 비행기와 잠수함의 관성 항법 장치는 바이어스가 0.001°/h 수준인 광섬유나 링 레이저 자이로를 쓰고 값이 수천만 원이다. 우리가 쓰는 MEMS IMU는 바이어스가 그보다 수천~수만 배 크니, 카메라 같은 외부 기준으로 바이어스를 계속 추정하고 상태를 바로잡아야 한다. 실험실의 "카메라 결합"이 이것을 보여 준다.</p>
+  <p>반대로 짧은 시간에는 IMU가 아주 정확하다는 점도 중요하다. 카메라 프레임 사이 33 ms, 키프레임 사이 0.1~0.5 s 정도라면 IMU 적분 오차는 mm 수준이다. 그래서 IMU는 프레임 사이의 움직임을 예측해 특징점 탐색 범위를 좁혀 주고(11강 7절의 등속 모델 대신), 카메라가 잠깐 가려진 구간을 메운다.</p>
+
+  <h2>5. 카메라와 IMU의 보정</h2>
+  <p>카메라와 IMU를 함께 쓰려면 둘의 관계를 정확히 알아야 한다.</p>
+  <ul>
+    <li><b>외부 파라미터</b> T<sub>bc</sub>: 카메라 좌표에서 IMU 몸체 좌표로의 변환(회전과 이동). 회전이 1°만 틀려도 카메라가 본 움직임과 IMU가 잰 회전이 서로 맞지 않아 추정이 끊임없이 다툰다.</li>
+    <li><b>시간 오프셋</b> t<sub>d</sub>: 카메라 영상의 타임스탬프와 IMU 타임스탬프 사이의 차이. 노출 시간, 전송 지연, 드라이버 처리 때문에 수~수십 ms가 흔하다. 각속도 1 rad/s로 돌 때 10 ms 오프셋은 0.57°의 자세 오차와 같다.</li>
+    <li><b>IMU 내부 파라미터</b>: 축 사이의 비직교성, 축별 스케일 인자 오차. 정밀한 시스템은 이것도 보정하지만 많은 VIO는 무시하고 잡음 설정으로 흡수한다.</li>
+  </ul>
+  <p>표준 도구는 <b>Kalibr</b>다. 체커보드나 AprilTag 격자 앞에서 카메라-IMU 장치를 모든 축으로 흔들며 기록하면, 연속 시간 B-스플라인 궤적을 맞추면서 T<sub>bc</sub>와 t<sub>d</sub>를 함께 추정한다. VINS-Mono와 OpenVINS는 T<sub>bc</sub>와 t<sub>d</sub>를 상태에 넣어 실행 중에도 계속 다듬을 수 있다. 처음 값이 대략 맞으면(회전 몇 도 이내) 온라인 보정이 잘 동작한다.</p>
+  <p>롤링 셔터 카메라는 영상의 줄마다 찍힌 시각이 다르다. 빠르게 움직일 때는 이것도 모델링해야 하는데, 스마트폰 VIO가 이 문제를 다룬다. 이 강의에서는 글로벌 셔터를 가정한다.</p>
+
+  <h2>6. 결합 방식과 실제 시스템</h2>
+  <h3>1) 느슨한 결합과 강한 결합</h3>
+  <p><b>느슨한 결합</b>(loosely coupled)은 카메라 쪽 VO가 먼저 pose를 추정하고, 그 pose를 측정으로 삼아 IMU와 융합한다. 칼만 필터 하나로 구현할 수 있어 간단하고, VO 모듈을 아무거나 갖다 붙일 수 있다. 그러나 정보가 많이 버려진다. VO가 특징점이 적어 pose를 확신하지 못하는 상황에서도 pose 하나와 대충 정한 공분산만 넘겨줄 뿐이고, IMU가 VO의 매칭을 도울 길도 없다. 단안이라면 VO의 pose가 스케일을 모르니 그 스케일까지 따로 추정해야 한다.</p>
+  <p><b>강한 결합</b>(tightly coupled)은 특징점 관측(재투영 오차) 자체와 IMU 측정을 하나의 추정 문제에 넣는다. 특징점이 몇 개밖에 없어도 IMU와 함께라면 상태를 추정할 수 있고, 각 특징점의 불확실성이 그대로 반영된다. 실험실은 계산을 단순하게 하려고 느슨한 결합 모형을 썼지만, 현대 VIO는 거의 모두 강한 결합이다.</p>
+  <h3>2) 필터와 최적화</h3>
+  <p>강한 결합을 구현하는 방법은 12강 2절의 분류를 그대로 따른다.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>시스템</th><th>방식</th><th>특징</th></tr></thead>
+    <tbody>
+      <tr><td>MSCKF (Mourikis, Roumeliotis 2007), OpenVINS</td><td>필터 (EKF)</td><td>최근 pose 여러 개를 상태에 두고, 특징점은 상태에 넣지 않고 여러 pose에서 본 관측으로 제약만 만든 뒤 버림. 빠르고 가벼움. 스마트폰과 헤드셋에 많이 쓰임</td></tr>
+      <tr><td>ROVIO</td><td>필터 (반복 EKF)</td><td>특징점 주변 영상 패치의 밝기를 직접 측정으로 씀</td></tr>
+      <tr><td>OKVIS (Leutenegger 외 2015)</td><td>슬라이딩 윈도우 최적화</td><td>키프레임 창과 마지널라이제이션. 스테레오 지원</td></tr>
+      <tr><td>VINS-Mono / VINS-Fusion (Qin 외 2018)</td><td>슬라이딩 윈도우 최적화</td><td>사전적분, 강건한 초기화(13절), 온라인 외부 파라미터와 시간 오프셋 보정, 4자유도 포즈 그래프 루프 클로저</td></tr>
+      <tr><td>ORB-SLAM3 (Campos 외 2021)</td><td>최적화 (로컬 BA + 관성)</td><td>ORB-SLAM의 지도에 관성 항을 넣음. MAP 기반 관성 초기화, 아틀라스. 15강</td></tr>
+      <tr><td>Basalt, Kimera-VIO, DM-VIO</td><td>최적화</td><td>Basalt는 비선형 인자 복원, DM-VIO는 직접법 기반의 지연 마지널라이제이션</td></tr>
+    </tbody>
+  </table></div>
+  <p>최적화 기반은 비선형성을 반복 선형화로 다루니 일반적으로 더 정확하고, 필터 기반은 계산이 가볍다. 어느 쪽이든 핵심 재료는 같다. IMU 측정을 키프레임 사이의 제약으로 바꾸는 방법(필터에서는 상태 전파, 최적화에서는 사전적분), 바이어스를 상태에 넣는 것, 관측 불가능한 방향을 다루는 것이다. 아래는 최적화 기반을 따라간다.</p>
+
+  <h2>7. 왜 사전적분인가</h2>
+  <p>최적화 기반 VIO의 상태는 키프레임마다 다음 15차원이다.</p>
+<pre><code>x_k = ( R_k, p_k, v_k, b_g,k, b_a,k )      회전 3 + 위치 3 + 속도 3 + 바이어스 6</code></pre>
+  <p>키프레임 i와 j 사이에는 IMU 측정이 수십~수백 개 있다(200 Hz, 0.5 s면 100개). 이것들을 어떻게 i와 j를 잇는 하나의 제약으로 만들까? 가장 단순한 방법은 4절의 적분식으로 x<sub>i</sub>에서 시작해 x<sub>j</sub>를 예측하고, 실제 x<sub>j</sub>와의 차이를 오차로 쓰는 것이다. 문제는 이 예측이 R<sub>i</sub>, v<sub>i</sub>에 의존한다는 것이다. 적분식에 R<sub>k</sub>가 곱해지고 중력이 더해지기 때문이다. 가우스-뉴턴은 반복할 때마다 R<sub>i</sub>, v<sub>i</sub>를 고치니, 반복할 때마다 측정 100개를 처음부터 다시 적분해야 한다. 키프레임이 열 개인 창에서 열 번 반복하면 적분을 수만 번 하는 셈이다.</p>
+  <p><b>사전적분</b>(preintegration, Lupton, Sukkarieh 2012; Forster 외 2017)은 적분을 i의 몸체 좌표에서 하자는 생각이다. R<sub>i</sub>를 양변에서 떼어 내면, 측정만으로 계산할 수 있는 부분과 상태에 의존하는 부분이 깔끔하게 분리된다. 측정만의 부분 ΔR<sub>ij</sub>, Δv<sub>ij</sub>, Δp<sub>ij</sub>를 한 번 계산해 두면, 상태가 바뀔 때는 간단한 식 하나로 오차를 다시 계산하면 된다. 바이어스가 바뀌는 경우만 남는데, 이것도 1차 근사로 다시 적분 없이 처리한다(10절).</p>
+
+  <h2>8. 사전적분의 유도</h2>
+  <h3>1) 상태를 떼어 내기</h3>
+  <p>4절의 이산식을 i에서 j까지 반복해 펼치면 다음과 같다(Δt<sub>ij</sub> = 측정 개수 × Δt, 잡음은 잠시 무시).</p>
+<pre><code>R_j = R_i ∏_{k=i}^{j−1} Exp( (ω̃_k − b_g) Δt )
+v_j = v_i + g_w Δt_ij + Σ_k R_k (ã_k − b_a) Δt
+p_j = p_i + v_i Δt_ij + ½ g_w Δt_ij² + Σ_k [ ( v_k − v_i − g_w (t_k − t_i) ) Δt + ½ R_k (ã_k − b_a) Δt² ]</code></pre>
+  <p>R<sub>k</sub> = R<sub>i</sub>ΔR<sub>ik</sub>로 쓰고 R<sub>i</sub>를 왼쪽으로 빼낸 뒤 상태 항을 좌변으로 넘기면, 우변에는 측정과 바이어스만 남는다.</p>
+<pre><code>ΔR_ij ≜ R_iᵀ R_j                                  = ∏_{k=i}^{j−1} Exp( (ω̃_k − b_g) Δt )
+Δv_ij ≜ R_iᵀ ( v_j − v_i − g_w Δt_ij )            = Σ_k ΔR_ik (ã_k − b_a) Δt
+Δp_ij ≜ R_iᵀ ( p_j − p_i − v_i Δt_ij − ½ g_w Δt_ij² ) = Σ_k [ Δv_ik Δt + ½ ΔR_ik (ã_k − b_a) Δt² ]</code></pre>
+  <p>오른쪽은 재귀적으로 계산할 수 있다. 측정이 하나 들어올 때마다 다음을 한다.</p>
+<pre><code>Δp ← Δp + Δv Δt + ½ ΔR (ã_k − b_a) Δt²
+Δv ← Δv + ΔR (ã_k − b_a) Δt
+ΔR ← ΔR Exp( (ω̃_k − b_g) Δt )           (순서 주의: Δp, Δv는 갱신 전의 ΔR, Δv를 씀)</code></pre>
+  <p>ΔR, Δv, Δp는 "i의 몸체가 본, 중력을 뺀 상대 운동"이 아니라 "중력 보정 전의 비력을 i의 몸체 좌표에서 적분한 양"이라는 점에 주의하자. 가속도계는 중력의 반작용을 함께 재므로, 가만히 있는 IMU의 Δv는 0이 아니라 위쪽으로 9.81Δt다. 중력은 좌변의 g<sub>w</sub>Δt 항이 맞춰 준다. 15절 2)의 출력에서 |Δv| = 4.9 m/s가 나오는 이유다.</p>
+  <h3>2) 상태와의 관계</h3>
+  <p>정의를 뒤집으면 사전적분이 상태를 어떻게 잇는지 보인다. 이것이 IMU 인자의 측정 모델이다.</p>
+<pre><code>R_j = R_i ΔR_ij
+v_j = v_i + g_w Δt_ij + R_i Δv_ij
+p_j = p_i + v_i Δt_ij + ½ g_w Δt_ij² + R_i Δp_ij</code></pre>
+  <p>상태 x<sub>i</sub>, x<sub>j</sub>가 바뀌어도 ΔR, Δv, Δp는 그대로다. 가우스-뉴턴 반복마다 할 일은 이 세 식의 좌우를 비교하는 것뿐이다.</p>
+
+  <h2>9. 사전적분의 공분산</h2>
+  <p>IMU 인자를 최적화에 넣으려면 정보 행렬, 즉 사전적분 오차의 공분산의 역이 필요하다. 측정 잡음 n<sub>g</sub>, n<sub>a</sub>가 ΔR, Δv, Δp에 어떻게 전파되는지 구하자. 오차 상태를 η = (δφ, δv, δp) ∈ R<sup>9</sup>로 두고(δφ는 ΔR의 오른쪽 섭동, ΔR<sub>참</sub> = ΔR<sub>측정</sub>Exp(δφ)), 측정 하나마다 선형화하면 4강의 칼만 필터 예측 단계와 같은 꼴이 된다.</p>
+<pre><code>η_{k+1} = A_k η_k + B_k n_g,k + C_k n_a,k
+
+      [ ΔR_{k,k+1}ᵀ                    0      0 ]          [ J_r(ω Δt) Δt ]          [ 0             ]
+A_k = [ −ΔR_k [ã_k]× Δt                I      0 ]    B_k = [ 0            ]    C_k = [ ΔR_k Δt       ]
+      [ −½ ΔR_k [ã_k]× Δt²             I Δt   I ]          [ 0            ]          [ ½ ΔR_k Δt²    ]
+
+Σ_{k+1} = A_k Σ_k A_kᵀ + B_k Σ_g B_kᵀ + C_k Σ_a C_kᵀ,    Σ_g = σ_g,d² I,  Σ_a = σ_a,d² I   (샘플당 분산)</code></pre>
+  <p>A의 첫 행은 이전 회전 오차가 새 회전 ΔR<sub>k,k+1</sub>을 거쳐 옮겨지는 것, 둘째 행의 −ΔR[ã]×는 회전 오차가 비력을 잘못된 방향으로 돌려 속도 오차를 만드는 것(중력 누설의 사전적분판)이다. J<sub>r</sub>은 3강의 오른쪽 야코비안이다. 15절 2)는 이 전파로 구한 표준편차를 몬테카를로 300회와 비교해 두 값이 몇 % 안에서 일치함을 확인한다.</p>
+  <p>실제 구현은 바이어스 랜덤 워크도 함께 다룬다. 방법은 둘이다. 바이어스를 키프레임마다 상태로 두고 i와 j의 바이어스 차이에 랜덤 워크 공분산(σ<sub>b</sub><sup>2</sup>Δt<sub>ij</sub>)을 주는 별도 인자를 만들거나(ORB-SLAM3), 공분산 전파에 바이어스 6차원을 더해 15×15로 전파하고 잔차에도 바이어스 차이를 함께 넣는다(VINS-Mono).</p>
+
+  <h2>10. 바이어스가 바뀔 때</h2>
+  <p>사전적분은 바이어스 추정값 b̂를 빼고 계산한다. 그런데 최적화는 바이어스도 고친다. 바이어스가 b̂ + δb로 바뀌면 원칙적으로 다시 적분해야 한다. 사전적분의 장점이 사라지는 것 같지만, 바이어스 변화는 보통 아주 작으니 1차 테일러 전개로 충분하다.</p>
+<pre><code>ΔR(b̂ + δb) ≈ ΔR(b̂) · Exp( ∂ΔR/∂b_g · δb_g )
+Δv(b̂ + δb) ≈ Δv(b̂) + ∂Δv/∂b_g · δb_g + ∂Δv/∂b_a · δb_a
+Δp(b̂ + δb) ≈ Δp(b̂) + ∂Δp/∂b_g · δb_g + ∂Δp/∂b_a · δb_a</code></pre>
+  <p>다섯 개의 3×3 야코비안은 사전적분과 함께 재귀적으로 계산한다(측정 하나마다, 갱신 전 값을 써서).</p>
+<pre><code>∂Δp/∂b_a ← ∂Δp/∂b_a + ∂Δv/∂b_a Δt − ½ ΔR Δt²
+∂Δp/∂b_g ← ∂Δp/∂b_g + ∂Δv/∂b_g Δt − ½ ΔR [ã]× ∂ΔR/∂b_g Δt²
+∂Δv/∂b_a ← ∂Δv/∂b_a − ΔR Δt
+∂Δv/∂b_g ← ∂Δv/∂b_g − ΔR [ã]× ∂ΔR/∂b_g Δt
+∂ΔR/∂b_g ← ΔR_{k,k+1}ᵀ ∂ΔR/∂b_g − J_r(ω Δt) Δt</code></pre>
+  <p>15절 2)에서 0.5 s 구간의 바이어스를 무시하면 위치 잔차가 14 mm인데, 1차 보정 뒤에는 0.004 mm로 다시 적분한 것과 거의 같다. 시간은 다시 적분하는 것의 수백분의 일이다. 바이어스 변화가 커지면(예: 초기화 직후 바이어스를 크게 고쳤을 때) 1차 근사가 나빠지므로, 구현들은 변화량이 문턱을 넘으면 그 구간만 다시 적분한다(VINS-Mono의 repropagate).</p>
+
+  <h2>11. IMU 잔차와 VIO의 비용 함수</h2>
+  <p>관계식의 좌변과 우변의 차이가 IMU 인자의 잔차다(바이어스 보정한 사전적분 값을 씀).</p>
+<pre><code>r_ΔR = Log( ΔR̂_ijᵀ R_iᵀ R_j )
+r_Δv = R_iᵀ ( v_j − v_i − g_w Δt_ij ) − Δv̂_ij
+r_Δp = R_iᵀ ( p_j − p_i − v_i Δt_ij − ½ g_w Δt_ij² ) − Δp̂_ij
+r_b  = ( b_g,j − b_g,i ,  b_a,j − b_a,i )            (바이어스 랜덤 워크)</code></pre>
+  <p>각 잔차의 상태에 대한 야코비안은 5강과 12강에서 한 것처럼 섭동을 넣어 구한다. 예를 들어 r<sub>Δv</sub>를 R<sub>i</sub>의 오른쪽 섭동 δθ로 미분하면 [R<sub>i</sub>ᵀ(v<sub>j</sub> − v<sub>i</sub> − gΔt)]<sub>×</sub>이고, v<sub>i</sub>로 미분하면 −R<sub>i</sub>ᵀ다. Forster 외(2017)의 부록에 전체 목록이 있다.</p>
+  <p>강한 결합 VIO의 비용 함수는 세 종류 인자의 합이다.</p>
+<pre><code>min  ‖ r_prior ‖²_{Σ_prior}  +  Σ_(i,j) ‖ r_IMU(x_i, x_j) ‖²_{Σ_ij}  +  Σ_(k,l) ρ( ‖ r_proj(x_k, X_l) ‖²_{Σ_px} )
+
+r_prior : 창 밖으로 마지널라이즈한 변수가 남긴 사전 인자 (12강 5절)
+r_IMU   : 연속한 키프레임 사이의 사전적분 인자 (9차원 + 바이어스 6차원)
+r_proj  : 특징점 재투영 오차 (9강), ρ는 강건 커널</code></pre>
+  <p>12강의 슬라이딩 윈도우 구조 그대로다. 다른 점은 키프레임 상태가 15차원이 되었다는 것, 연속한 키프레임 사이에 IMU 인자가 체인처럼 이어진다는 것, IMU 인자는 연속한 키프레임 사이에만 있어서 키프레임 간격이 너무 길면(수 초) 사전적분 오차가 커진다는 것이다. ORB-SLAM3가 관성 모드에서 키프레임을 더 자주 넣는 이유다.</p>
+
+  <h2>12. 관측 가능성: 무엇을 알 수 있고 무엇을 모르는가</h2>
+  <h3>1) 네 개의 관측 불가능한 방향</h3>
+  <p>12강 11절에서 게이지 자유도를 다뤘다. 시각 SLAM은 측정이 모두 상대적이라 전체를 옮기거나 돌려도 비용이 그대로이고, 단안은 스케일까지 7자유도가 관측 불가능했다. VIO는 어떨까?</p>
+  <ul>
+    <li><b>전체 위치 3자유도</b>: 관측 불가능. IMU도 카메라도 절대 위치를 모른다.</li>
+    <li><b>중력 축 주위의 회전(yaw) 1자유도</b>: 관측 불가능. 모든 상태를 수직축 주위로 함께 돌려도 중력 방향은 그대로이니 IMU 측정이 똑같이 설명된다.</li>
+    <li><b>roll과 pitch</b>: 관측 가능. 가속도계가 중력 방향을 재기 때문이다. 수평면에 대한 기울기가 절대적으로 정해진다.</li>
+    <li><b>스케일</b>: 관측 가능(가속이 있을 때). 가속도계는 m/s² 단위로 재니, 카메라가 본 움직임의 크기와 맞춰 보면 스케일이 정해진다.</li>
+  </ul>
+  <p>그래서 VIO는 4자유도(x, y, z, yaw)가 관측 불가능하고, 그만큼 드리프트한다. 루프 클로저를 할 때도 이 4자유도만 고치면 된다. VINS-Mono의 루프 클로저가 4자유도 포즈 그래프를 쓰는 이유다(13강 9절). 롤과 피치는 IMU가 항상 붙잡고 있으니 루프로 고칠 필요가 없고, 고치려 하면 오히려 관측 가능한 정보와 충돌한다.</p>
+  <h3>2) 퇴화하는 움직임</h3>
+  <p>위 결론은 "움직임이 충분히 다양할 때"의 이야기다. 특정 움직임에서는 더 많은 방향이 관측 불가능해진다.</p>
+  <ul>
+    <li><b>등속 직선 운동</b>: 가속도가 0이면 가속도계는 중력만 읽는다. 카메라가 본 이동 거리를 m로 바꿀 근거가 없어 스케일이 관측 불가능하다. 15절 3)에서 같은 회전에 등속으로 움직이면 스케일이 엉뚱한 값(0.003)으로 나온다. 차량이 고속도로를 일정 속도로 달릴 때 단안 VIO가 흔들리는 이유다.</li>
+    <li><b>회전 없는 운동</b>: 자세가 변하지 않으면 가속도 바이어스와 중력 방향의 기울기를 구별할 수 없다(둘 다 몸체 좌표에서 상수 오프셋). 기울기가 바이어스로 오인되거나 그 반대가 된다.</li>
+    <li><b>평면 운동</b>(지상 로봇): 롤과 피치가 거의 일정해서 가속도 바이어스의 일부가 관측되지 않는다. 지상 로봇 VIO에 바퀴 오도메트리를 함께 넣는 이유 중 하나다.</li>
+  </ul>
+  <h3>3) 관측 불가능한 방향과 일관성</h3>
+  <p>12강 8절에서 본 것처럼, 필터나 슬라이딩 윈도우에서 서로 다른 선형화 지점의 야코비안을 섞으면 관측 불가능해야 할 yaw 방향에 가짜 정보가 생긴다. 추정기는 yaw를 실제보다 확신하게 되고 일관성을 잃는다. FEJ(OKVIS, OpenVINS), 관측 가능성 제약 EKF(OC-EKF), 불변 EKF(InEKF)가 모두 이 문제에 대한 답이다.</p>
+
+  <h2>13. 시각-관성 초기화</h2>
+  <p>VIO는 비선형 최적화라서 좋은 초기값이 필요하다. 특히 스케일, 중력 방향, 속도, 바이어스는 처음에 전혀 모른다. 단안 VIO의 초기화는 보통 다음 순서를 따른다(VINS-Mono의 visual-inertial alignment).</p>
+  <ol>
+    <li><b>시각 SfM</b>: 처음 1~2초의 프레임으로 11강의 단안 초기화와 BA를 해서, 키프레임의 회전 R<sub>k</sub>와 스케일을 모르는 위치 p̄<sub>k</sub>를 얻는다. 첫 키프레임 좌표계 c<sub>0</sub>에서 나타낸다.</li>
+    <li><b>자이로 바이어스</b>: SfM의 상대 회전 R<sub>k</sub>ᵀR<sub>k+1</sub>과 사전적분 ΔR<sub>k,k+1</sub>의 차이를 b<sub>g</sub>에 대한 1차식(∂ΔR/∂b<sub>g</sub>)으로 풀어 자이로 바이어스를 구한다. 회전은 SfM이 아주 정확하게 주니 이 단계가 잘 된다.</li>
+    <li><b>속도, 중력, 스케일</b>: 8절의 관계식에 p = s·p̄를 넣으면 미지수 (v<sub>0</sub>, …, v<sub>N</sub>, g<sup>c0</sup>, s)에 대해 선형인 식이 된다.
+<pre><code>R_kᵀ ( s (p̄_{k+1} − p̄_k) − v_k Δt − ½ g Δt² ) = Δp_k
+R_kᵀ ( v_{k+1} − v_k − g Δt )                  = Δv_k</code></pre>
+      키프레임 쌍마다 식이 6개, 미지수는 키프레임마다 3개와 공통 4개라서 키프레임이 몇 개만 있어도 최소제곱으로 풀린다. 15절 3)의 코드가 이것이다.</li>
+    <li><b>중력 다듬기</b>: 중력의 크기는 9.81로 알고 있으니, 크기를 고정하고 방향만 접평면의 2자유도로 다시 푼다.</li>
+    <li><b>월드 좌표 정렬</b>: 구한 중력 방향이 −z가 되도록 c<sub>0</sub> 좌표계를 돌리고(yaw는 임의), 위치와 속도에 스케일을 곱해 메트릭 단위로 바꾼다. 이 값들로 VIO 최적화를 시작한다.</li>
+  </ol>
+  <p>이 과정에서 가속도 바이어스는 0으로 둔다. 중력에 비해 작고, 짧은 구간에서는 중력 방향 오차와 구별하기 어렵기 때문이다(12절 2)). ORB-SLAM3는 이 단계별 방법 대신, 시각 SfM 결과를 고정한 채 관성 변수(스케일, 중력 방향, 속도, 바이어스)만 MAP 최적화로 한 번에 푸는 관성 전용 최적화를 쓰고, 그 뒤 시각과 관성을 함께 BA한다. 사전 정보로 바이어스를 0 근처에 묶어 짧은 구간에서도 안정적이다.</p>
+  <p>어느 방법이든 초기화에는 <b>충분한 움직임</b>이 필요하다. 가속도가 작으면 스케일이 안 정해지고, 회전이 없으면 바이어스와 중력이 섞인다. 15절 3)에서 손으로 흔든 움직임이라도 0.5 s만 쓰면 스케일 오차가 16%, 2 s를 쓰면 1.4%다. 스마트폰 AR 앱이 처음에 "기기를 천천히 움직이세요"라고 안내하는 이유가 이것이다. 드론은 이륙 전 정지 상태에서 기울기와 자이로 바이어스를 먼저 구하고(정지 초기화), 이륙 후의 움직임으로 스케일을 정한다.</p>
+
+  <h2>14. 손으로 풀어보는 예제</h2>
+  <h3>1) 오차가 1 m에 이르는 시간</h3>
+  <p>가속도 바이어스 0.02 m/s², 기울기 오차 0.1°, 자이로 바이어스 0.01°/s가 각각 홀로 있을 때 10 s 뒤의 위치 오차를 4절의 식으로 구하자.</p>
+<pre><code>가속도 바이어스:  ½ b_a t²        = ½ × 0.02 × 100                     = 1.00 m
+기울기 오차:      ½ g θ t²        = ½ × 9.81 × 0.001745 × 100           = 0.86 m
+자이로 바이어스:  g b_g t³ / 6    = 9.81 × 1.745×10⁻⁴ × 1000 / 6        = 0.29 m</code></pre>
+  <p>0.1°의 기울기가 0.02 m/s² 바이어스와 비슷한 오차를 만든다. 중력이 9.81이라 0.1°(0.0017 rad)만 기울어도 0.017 m/s²가 새기 때문이다. 자이로 바이어스는 10 s에서는 가장 작지만 t³로 자라니 30 s면 27배인 7.7 m가 되어 가장 커진다. 짧은 구간에서는 기울기, 긴 구간에서는 자이로 바이어스가 지배한다.</p>
+
+  <h3>2) 1차원 사전적분과 바이어스 보정</h3>
+  <p>수평 레일 위를 움직이는 IMU를 생각하자. 축 하나만 보고 회전은 없으며(ΔR = I), 중력은 수직이라 이 축에는 영향이 없다. 0.1 s 간격으로 가속도 측정 네 개 1.0, 1.0, 0.0, −1.0 m/s²가 들어왔다. 바이어스 추정은 0이다.</p>
+<pre><code>         ã     Δp ← Δp + Δv·Δt + ½ã·Δt²                Δv ← Δv + ã·Δt
+k = 0   1.0    0 + 0 + 0.005           = 0.005           0.1
+k = 1   1.0    0.005 + 0.010 + 0.005   = 0.020           0.2
+k = 2   0.0    0.020 + 0.020 + 0       = 0.040           0.2
+k = 3  −1.0    0.040 + 0.020 − 0.005   = 0.055           0.1
+
+Δt_ij = 0.4 s,   Δv = 0.1 m/s,   Δp = 0.055 m</code></pre>
+  <p>키프레임 i에서 v<sub>i</sub> = 0.5 m/s, p<sub>i</sub> = 0이었다면 8절 2)의 관계식으로 v<sub>j</sub> = 0.5 + 0.1 = 0.6 m/s, p<sub>j</sub> = 0 + 0.5 × 0.4 + 0.055 = 0.255 m다. 상태가 0.5에서 다른 값으로 바뀌어도 Δv, Δp는 그대로 쓴다.</p>
+  <p>이제 최적화가 가속도 바이어스를 0.05 m/s²로 고쳤다. 1차원이고 회전이 없으니 야코비안은 ∂Δv/∂b<sub>a</sub> = −Δt<sub>ij</sub> = −0.4, ∂Δp/∂b<sub>a</sub> = −½Δt<sub>ij</sub><sup>2</sup> = −0.08이다(10절의 재귀식을 네 번 돌려도 같은 값이 나온다).</p>
+<pre><code>Δv' = 0.1   + (−0.4)(0.05)  = 0.080 m/s
+Δp' = 0.055 + (−0.08)(0.05) = 0.051 m
+확인: 측정에서 0.05를 빼고 다시 적분하면 0.95, 0.95, −0.05, −1.05 → Δv = 0.080, Δp = 0.051 (같음)</code></pre>
+  <p>회전이 없으면 가속도 바이어스에 대해 사전적분이 정확히 선형이라 1차 보정이 근사가 아니라 정확한 값이다. 회전이 있거나 자이로 바이어스가 바뀌면 ΔR이 바뀌면서 비선형 항이 생기고, 그때부터 1차 보정은 근사가 된다.</p>
+
+  <h3>3) 잡음 밀도에서 표준편차로</h3>
+  <p>가속도계 잡음 밀도가 σ<sub>c</sub> = 2.0×10⁻³ m/s²/√Hz이고 200 Hz로 샘플링한다.</p>
+<pre><code>샘플 하나의 표준편차:     σ_d = σ_c / √Δt = 2.0×10⁻³ × √200  = 0.028 m/s²
+1 s 적분한 속도 표준편차:  σ_c √t           = 2.0×10⁻³ m/s
+1 s 뒤 위치 표준편차:      σ_c t^{3/2} / √3  = 1.2×10⁻³ m
+10 s 뒤 위치 표준편차:     σ_c t^{3/2} / √3  = 3.7×10⁻² m</code></pre>
+  <p>샘플 하나는 0.028 m/s²로 시끄러워 보이지만 적분하면 1 s 동안의 속도 오차는 2 mm/s뿐이다. 백색 잡음은 적분하면 서로 상쇄되기 때문이다. 같은 크기의 바이어스 0.028 m/s²라면 1 s 뒤 속도 오차가 28 mm/s다. 바이어스가 잡음보다 훨씬 위험한 이유다. 15절 1)에서 백색 잡음만 있을 때 10 s 뒤 위치 오차 0.10 m는 이 값보다 큰데, 자이로 잡음이 만든 자세 오차의 중력 누설까지 더해졌기 때문이다.</p>
+
+  <h2>15. 코드로 확인하기</h2>
+  <h3>1) IMU만으로 위치 적분하기</h3>
+  <p>손에 든 카메라처럼 흔들리며 움직이는 30 s 궤적을 만들고, 200 Hz IMU 측정을 4절의 적분식과 정확히 맞도록 생성한다. 그다음 측정에 잡음, 바이어스, 기울기 오차를 하나씩 넣고 적분해 위치 오차가 시간에 따라 어떻게 자라는지 표로 본다. 마지막 줄은 EuRoC 수준의 잡음에 보정하지 않은 작은 바이어스와 바이어스 랜덤 워크를 모두 넣은 경우다. 이 파일의 함수들은 2), 3)의 코드에서도 가져다 쓴다.</p>
+<pre><code>"""IMU만으로 위치를 적분하면 얼마나 빨리 틀어지는가: 잡음, 바이어스, 기울기 오차의 영향"""
+import numpy as np
+rng = np.random.default_rng(14)
+G = np.array([0, 0, -9.81])               # 월드 좌표의 중력 가속도
+DT = 0.005                                 # 200 Hz
+
+def hat(w): return np.array([[0, -w[2], w[1]], [w[2], 0, -w[0]], [-w[1], w[0], 0]])
+def Exp(w):
+    th = np.linalg.norm(w)
+    if th &lt; 1e-10: return np.eye(3) + hat(w)
+    K = hat(w / th); return np.eye(3) + np.sin(th) * K + (1 - np.cos(th)) * K @ K
+def Log(R):
+    c = np.clip((np.trace(R) - 1) / 2, -1, 1); th = np.arccos(c)
+    w = np.array([R[2, 1] - R[1, 2], R[0, 2] - R[2, 0], R[1, 0] - R[0, 1]]) / 2
+    return w if th &lt; 1e-8 else w * th / np.sin(th)
+def euler(r, p, y):                       # R = Rz(y) Ry(p) Rx(r)
+    return Exp([0, 0, y]) @ Exp([0, p, 0]) @ Exp([r, 0, 0])
+
+def truth(T, const_vel=False, amp=(2, 1.5, 0.3), om=(0.5, 0.7, 0.9)):
+    """손에 든 카메라처럼 흔들리며 움직이는 궤적과, 아래 적분식과 정확히 맞는 참 IMU 측정"""
+    n = int(round(T / DT)); t = np.arange(n + 2) * DT
+    amp, om, ph = np.array(amp, float), np.array(om, float), np.array([0, 1, 0])
+    A = -amp * om**2 * np.sin(np.outer(t, om) + ph)          # 해석적 가속도 (x, y, z)
+    if const_vel: A[:] = 0                                    # 등속 직선 운동 (14c의 퇴화 사례)
+    P, V = np.zeros((n + 2, 3)), np.zeros((n + 2, 3))
+    P[0], V[0] = amp * np.sin(ph), amp * om * np.cos(ph)
+    for k in range(n + 1):                                    # 적분식과 똑같은 이산 규칙으로 참 궤적을 만듦
+        P[k + 1] = P[k] + V[k] * DT + 0.5 * A[k] * DT**2; V[k + 1] = V[k] + A[k] * DT
+    R = [euler(0.15 * np.sin(1.1 * s), 0.1 * np.sin(0.8 * s + 0.5), 0.6 * np.sin(0.3 * s)) for s in t]
+    gyr = np.array([Log(R[k].T @ R[k + 1]) / DT for k in range(n)])       # R_{k+1} = R_k Exp(ω dt)
+    acc = np.array([R[k].T @ (A[k] - G) for k in range(n)])               # 가속도계는 비력 f = Rᵀ(a − g)를 잼
+    return dict(P=P[:n + 1], V=V[:n + 1], R=R[:n + 1], gyr=gyr, acc=acc)
+
+def integrate(tr, gyr, acc, R0=None):
+    """적분: R ← R Exp(ω dt),  v ← v + (R f + g) dt,  p ← p + v dt + ½ (R f + g) dt²"""
+    R = tr["R"][0] if R0 is None else R0; v = tr["V"][0].copy(); p = tr["P"][0].copy(); out = [p.copy()]
+    for k in range(len(gyr)):
+        a = R @ acc[k] + G
+        p = p + v * DT + 0.5 * a * DT**2; v = v + a * DT; R = R @ Exp(gyr[k] * DT); out.append(p.copy())
+    return np.array(out)
+
+def pad(s, w):                            # 한글은 두 칸 차지: 표 정렬용
+    return s + " " * (w - sum(2 if ord(c) &gt; 0x1100 else 1 for c in s))
+
+def err_at(tr, est, secs):
+    return [np.linalg.norm(est[int(round(s / DT))] - tr["P"][int(round(s / DT))]) for s in secs]
+
+if __name__ == "__main__":
+    T = 30; tr = truth(T); n = len(tr["gyr"]); secs = [1, 2, 5, 10, 30]
+    print(f"200 Hz IMU, {T} s 궤적. 표는 순수 IMU 적분의 위치 오차 (m)")
+    print(pad("경우", 36) + "".join(f"{s:&gt;9} s" for s in secs))
+    def row(name, gyr, acc, R0=None):
+        e = err_at(tr, integrate(tr, gyr, acc, R0), secs)
+        print(pad(name, 36) + "".join(f"{x:&gt;11.3f}" for x in e))
+    row("측정 오차 없음 (검산)", tr["gyr"], tr["acc"])
+    # EuRoC의 ADIS16448 수준: 잡음 밀도 → 샘플당 표준편차 = 밀도 / √dt
+    sg, sa = 1.7e-4 / np.sqrt(DT), 2.0e-3 / np.sqrt(DT)
+    row("백색 잡음만 (EuRoC 수준)", tr["gyr"] + rng.normal(0, sg, (n, 3)), tr["acc"] + rng.normal(0, sa, (n, 3)))
+    row("가속도 바이어스 0.05 m/s²", tr["gyr"], tr["acc"] + [0.05, 0, 0])
+    row("자이로 바이어스 0.5 °/s (x축)", tr["gyr"] + [np.radians(0.5), 0, 0], tr["acc"])
+    row("초기 기울기 오차 1°", tr["gyr"], tr["acc"], Exp([np.radians(1), 0, 0]) @ tr["R"][0])
+    # 값싼 MEMS: 바이어스가 처음부터 있고 천천히 변함(랜덤 워크)
+    bg = np.radians([0.1, -0.08, 0.05]) + np.cumsum(rng.normal(0, 1.9e-5 * np.sqrt(DT), (n, 3)), 0)
+    ba = np.array([0.02, -0.03, 0.01]) + np.cumsum(rng.normal(0, 3.0e-3 * np.sqrt(DT), (n, 3)), 0)
+    row("잡음 + 보정 안 한 작은 바이어스", tr["gyr"] + bg + rng.normal(0, sg, (n, 3)), tr["acc"] + ba + rng.normal(0, sa, (n, 3)))
+    print("\n이론값과 비교 (10 s)")
+    print(f"  가속도 바이어스: ½ b t² = {0.5 * 0.05 * 100:.2f} m")
+    print(f"  기울기 1°: ½ g sin(1°) t² = {0.5 * 9.81 * np.sin(np.radians(1)) * 100:.2f} m")
+    print(f"  자이로 바이어스: 기울기가 b t로 커짐 → 중력 누설 g b t³ / 6 = {9.81 * np.radians(0.5) * 1000 / 6:.2f} m")</code></pre>
+<pre><code>200 Hz IMU, 30 s 궤적. 표는 순수 IMU 적분의 위치 오차 (m)
+경우                                        1 s        2 s        5 s       10 s       30 s
+측정 오차 없음 (검산)                     0.000      0.000      0.000      0.000      0.000
+백색 잡음만 (EuRoC 수준)                  0.001      0.002      0.025      0.101      1.247
+가속도 바이어스 0.05 m/s²                 0.025      0.100      0.616      2.451     20.655
+자이로 바이어스 0.5 °/s (x축)             0.014      0.111      1.731     13.939    357.533
+초기 기울기 오차 1°                       0.085      0.339      2.114      8.516     76.911
+잡음 + 보정 안 한 작은 바이어스           0.019      0.080      0.678      4.150     91.269
+
+이론값과 비교 (10 s)
+  가속도 바이어스: ½ b t² = 2.50 m
+  기울기 1°: ½ g sin(1°) t² = 8.56 m
+  자이로 바이어스: 기울기가 b t로 커짐 → 중력 누설 g b t³ / 6 = 14.27 m</code></pre>
+  <ul>
+    <li>측정 오차가 없으면 오차가 정확히 0이다. 측정을 적분식과 맞게 만들었으니 적분 코드가 바르다는 검산이다.</li>
+    <li>가속도 바이어스와 기울기 오차는 t²로, 자이로 바이어스는 t³로 자란다. 10 s 값이 이론값과 맞는다. 가속도 바이어스의 30 s 값이 이론값(22.5 m)보다 작은 것은 바이어스가 몸체 좌표에 있어 몸체가 도는 동안 방향이 조금씩 바뀌기 때문이다.</li>
+    <li>잡음과 작은 바이어스가 모두 있는 현실적인 경우에도 10 s면 4 m, 30 s면 90 m가 틀어진다. 소비자용 IMU 단독 항법이 몇 초짜리라는 4절의 결론 그대로다.</li>
+  </ul>
+
+  <h3>2) 사전적분, 바이어스 보정, 공분산</h3>
+  <p>키프레임 간격 0.5 s(IMU 샘플 100개)의 사전적분을 만든다. preintegrate 함수는 8절의 재귀식으로 ΔR, Δv, Δp를, 10절의 재귀식으로 바이어스 야코비안 다섯 개를, 9절의 재귀식으로 9×9 공분산을 한꺼번에 계산한다. 먼저 잡음 없는 측정으로 사전적분해 참 상태와 비교하고, 측정에 바이어스를 섞은 뒤 무시할 때, 1차 보정할 때, 다시 적분할 때를 비교한다. 마지막으로 전파한 공분산을 몬테카를로로 확인한다.</p>
+<pre><code>"""IMU 사전적분: ΔR, Δv, Δp, 바이어스 야코비안, 공분산 전파와 몬테카를로 검증"""
+import numpy as np, time
+from l14a import truth, hat, Exp, Log, G, DT, pad
+rng = np.random.default_rng(41)
+
+def Jr(w):                                 # SO(3)의 오른쪽 야코비안
+    th = np.linalg.norm(w); K = hat(w)
+    if th &lt; 1e-8: return np.eye(3) - 0.5 * K
+    return np.eye(3) - (1 - np.cos(th)) / th**2 * K + (th - np.sin(th)) / th**3 * K @ K
+
+def preintegrate(gyr, acc, bg=np.zeros(3), ba=np.zeros(3), sg=0.0, sa=0.0):
+    """키프레임 i에서 j까지의 측정을 i의 몸체 좌표에서 미리 적분. 바이어스 추정값 bg, ba를 뺌"""
+    dR, dv, dp = np.eye(3), np.zeros(3), np.zeros(3)
+    J = {k: np.zeros((3, 3)) for k in ("Rg", "vg", "va", "pg", "pa")}
+    S = np.zeros((9, 9))                                   # (δφ, δv, δp)의 공분산
+    Qg, Qa = np.eye(3) * sg**2, np.eye(3) * sa**2           # 샘플당 측정 잡음 분산
+    for w, a in zip(gyr - bg, acc - ba):
+        Ra, ax = dR @ a, hat(a); dRk = Exp(w * DT); jr = Jr(w * DT)
+        # 공분산: η_{k+1} = A η_k + B n_g + C n_a
+        A = np.eye(9); A[0:3, 0:3] = dRk.T
+        A[3:6, 0:3] = -dR @ ax * DT; A[6:9, 0:3] = -0.5 * dR @ ax * DT**2; A[6:9, 3:6] = np.eye(3) * DT
+        B = np.zeros((9, 3)); B[0:3] = jr * DT
+        C = np.zeros((9, 3)); C[3:6] = dR * DT; C[6:9] = 0.5 * dR * DT**2
+        S = A @ S @ A.T + B @ Qg @ B.T + C @ Qa @ C.T
+        # 바이어스 야코비안 (순서가 중요: 이전 값으로 계산)
+        J["pa"] = J["pa"] + J["va"] * DT - 0.5 * dR * DT**2
+        J["pg"] = J["pg"] + J["vg"] * DT - 0.5 * dR @ ax @ J["Rg"] * DT**2
+        J["va"] = J["va"] - dR * DT
+        J["vg"] = J["vg"] - dR @ ax @ J["Rg"] * DT
+        J["Rg"] = dRk.T @ J["Rg"] - jr * DT
+        # 사전적분 값
+        dp = dp + dv * DT + 0.5 * Ra * DT**2; dv = dv + Ra * DT; dR = dR @ dRk
+    return dict(dR=dR, dv=dv, dp=dp, J=J, S=S, dt=len(gyr) * DT)
+
+def residual(pre, Ri, vi, pi, Rj, vj, pj):
+    """상태로 예측한 상대 운동과 사전적분 값의 차이 (r_ΔR, r_Δv, r_Δp)"""
+    t = pre["dt"]
+    rR = Log(pre["dR"].T @ Ri.T @ Rj)
+    rv = Ri.T @ (vj - vi - G * t) - pre["dv"]
+    rp = Ri.T @ (pj - pi - vi * t - 0.5 * G * t**2) - pre["dp"]
+    return rR, rv, rp
+
+def corrected(pre, dbg, dba):              # 바이어스가 δb만큼 바뀌었을 때 1차 보정
+    J = pre["J"]
+    return dict(dR=pre["dR"] @ Exp(J["Rg"] @ dbg), dv=pre["dv"] + J["vg"] @ dbg + J["va"] @ dba,
+                dp=pre["dp"] + J["pg"] @ dbg + J["pa"] @ dba, dt=pre["dt"])
+
+if __name__ == "__main__":
+    tr = truth(1.0); i, j = 0, 100                     # 키프레임 간격 0.5 s = IMU 샘플 100개
+    gyr, acc = tr["gyr"][i:j], tr["acc"][i:j]
+    st = lambda k: (tr["R"][k], tr["V"][k], tr["P"][k])
+    pre = preintegrate(gyr, acc)
+    r = residual(pre, *st(i), *st(j))
+    print("1) 잡음 없는 측정으로 사전적분한 값과 참 상태의 잔차")
+    print(f"   |r_R| = {np.linalg.norm(r[0]):.1e} rad, |r_v| = {np.linalg.norm(r[1]):.1e} m/s, |r_p| = {np.linalg.norm(r[2]):.1e} m")
+    print(f"   ΔR 회전각 {np.degrees(np.linalg.norm(Log(pre['dR']))):.2f}°, |Δv| = {np.linalg.norm(pre['dv']):.3f} m/s, |Δp| = {np.linalg.norm(pre['dp']):.3f} m")
+
+    bg_t, ba_t = np.radians([0.4, -0.3, 0.2]), np.array([0.08, -0.05, 0.06])
+    gb, ab = gyr + bg_t, acc + ba_t                    # 측정에 바이어스가 섞임
+    pre0 = preintegrate(gb, ab)                        # 바이어스 추정 0으로 사전적분
+    print("   가속도계는 중력의 반작용(위쪽 9.81 m/s²)도 재므로 Δv에는 0.5 s × 9.81 ≈ 4.9 m/s가 들어 있음")
+    print("\n2) 바이어스 갱신: 참 바이어스 자이로 0.4,−0.3,0.2 °/s, 가속도 0.08,−0.05,0.06 m/s²")
+    for name, p in (("바이어스 무시", pre0), ("1차 보정 (야코비안)", corrected(pre0, bg_t, ba_t)),
+                    ("다시 적분 (정답)", preintegrate(gb, ab, bg_t, ba_t))):
+        r = residual(p, *st(i), *st(j))
+        print("   " + pad(name, 22) + f"|r_R| {np.degrees(np.linalg.norm(r[0])):.1e}°   |r_v| {np.linalg.norm(r[1]) * 100:.1e} cm/s   |r_p| {np.linalg.norm(r[2]) * 1000:.1e} mm")
+    t0 = time.perf_counter()
+    for _ in range(20): preintegrate(gb, ab, bg_t, ba_t)
+    t1 = time.perf_counter()
+    for _ in range(20): corrected(pre0, bg_t, ba_t)
+    t2 = time.perf_counter()
+    print(f"   한 번에 걸리는 시간: 다시 적분 {(t1 - t0) / 20 * 1000:.2f} ms, 1차 보정 {(t2 - t1) / 20 * 1000:.3f} ms")
+
+    sg, sa = 1.7e-4 / np.sqrt(DT), 2.0e-3 / np.sqrt(DT)
+    pre = preintegrate(gyr, acc, sg=sg, sa=sa)
+    E = []
+    for _ in range(300):
+        q = preintegrate(gyr + rng.normal(0, sg, gyr.shape), acc + rng.normal(0, sa, acc.shape))
+        E.append(np.r_[Log(pre["dR"].T @ q["dR"]), q["dv"] - pre["dv"], q["dp"] - pre["dp"]])
+    E = np.array(E); sd_mc = E.std(0); sd_th = np.sqrt(np.diag(pre["S"]))
+    print("\n3) 사전적분 공분산 (0.5 s, EuRoC 수준 잡음): 전파한 표준편차 대 몬테카를로 300회")
+    for name, sl, u, f in (("δφ", slice(0, 3), "°", np.degrees(1)), ("δv", slice(3, 6), "mm/s", 1000), ("δp", slice(6, 9), "mm", 1000)):
+        print(f"   {name}: 전파 " + ", ".join(f"{x * f:.4f}" for x in sd_th[sl]) + f"   몬테카를로 " + ", ".join(f"{x * f:.4f}" for x in sd_mc[sl]) + f"  ({u})")</code></pre>
+<pre><code>1) 잡음 없는 측정으로 사전적분한 값과 참 상태의 잔차
+   |r_R| = 6.1e-17 rad, |r_v| = 9.6e-16 m/s, |r_p| = 7.8e-16 m
+   ΔR 회전각 6.83°, |Δv| = 4.890 m/s, |Δp| = 1.225 m
+   가속도계는 중력의 반작용(위쪽 9.81 m/s²)도 재므로 Δv에는 0.5 s × 9.81 ≈ 4.9 m/s가 들어 있음
+
+2) 바이어스 갱신: 참 바이어스 자이로 0.4,−0.3,0.2 °/s, 가속도 0.08,−0.05,0.06 m/s²
+   바이어스 무시         |r_R| 2.7e-01°   |r_v| 5.6e+00 cm/s   |r_p| 1.4e+01 mm
+   1차 보정 (야코비안)   |r_R| 1.0e-05°   |r_v| 2.1e-03 cm/s   |r_p| 3.5e-03 mm
+   다시 적분 (정답)      |r_R| 3.5e-15°   |r_v| 9.6e-14 cm/s   |r_p| 7.8e-13 mm
+   한 번에 걸리는 시간: 다시 적분 5.24 ms, 1차 보정 0.016 ms
+
+3) 사전적분 공분산 (0.5 s, EuRoC 수준 잡음): 전파한 표준편차 대 몬테카를로 300회
+   δφ: 전파 0.0069, 0.0069, 0.0069   몬테카를로 0.0071, 0.0071, 0.0070  (°)
+   δv: 전파 1.4536, 1.4535, 1.4145   몬테카를로 1.5279, 1.4070, 1.3731  (mm/s)
+   δp: 전파 0.4134, 0.4134, 0.4083   몬테카를로 0.4394, 0.4059, 0.4083  (mm)</code></pre>
+  <ul>
+    <li>잡음 없는 측정의 사전적분은 참 상태와 기계 정밀도까지 맞는다. 8절의 관계식이 정확하다는 확인이다.</li>
+    <li>0.5 s 구간에서 바이어스를 무시하면 회전 0.27°, 속도 5.6 cm/s, 위치 14 mm가 틀린다. 1차 보정을 하면 위치 잔차가 0.004 mm로, 다시 적분한 값과 거의 같다. 걸리는 시간은 수백분의 일이다.</li>
+    <li>전파한 표준편차와 몬테카를로 표준편차가 몇 % 안에서 일치한다(300회라 표본 표준편차 자체가 4% 정도 흔들린다). 이 공분산의 역이 IMU 인자의 정보 행렬이 된다. 0.5 s 동안의 위치 불확실성이 0.4 mm에 불과하다는 것도 눈여겨보자. 짧은 구간에서 IMU는 카메라보다 훨씬 정확하다.</li>
+  </ul>
+
+  <h3>3) 스케일, 중력, 속도 정렬</h3>
+  <p>13절의 초기화 3~4단계다. 카메라를 손으로 흔들며 3 s 동안 움직인 궤적(최대 가속도 약 2 m/s²)에서 0.1 s 간격 키프레임 31개를 고른다. 단안 SfM의 결과를 흉내 내어 첫 키프레임 좌표계에서의 회전(0.05° 잡음)과 1/2.37로 줄어든 위치(3 mm 잡음)를 만든다. 사전적분은 EuRoC 수준 잡음과 보정하지 않은 작은 가속도 바이어스가 섞인 측정으로 계산한다. 선형 최소제곱으로 속도 31개, 중력 벡터, 스케일을 풀고, 중력 크기를 9.81로 고정해 방향을 다듬는다. 이어서 같은 조건에서 등속 직선으로 움직인 경우와, 움직인 시간에 따른 스케일 정확도를 본다.</p>
+<pre><code>"""시각-관성 초기화: 스케일을 모르는 단안 SfM 궤적과 IMU 사전적분으로 스케일, 중력, 속도를 선형으로 풂"""
+import numpy as np
+from l14a import truth, Exp, Log, G, DT
+from l14b import preintegrate
+rng = np.random.default_rng(4)
+SG, SA = 1.7e-4 / np.sqrt(DT), 2.0e-3 / np.sqrt(DT)
+
+def make(T=3.0, const_vel=False, every=20, s_true=2.37):
+    # 초기화 구간에는 카메라를 손으로 흔들어 가속도를 충분히 줌 (최대 약 2 m/s²)
+    tr = truth(T, const_vel, amp=(0.4, 0.3, 0.2), om=(2.0, 2.6, 3.1)); n = len(tr["gyr"])
+    gyr = tr["gyr"] + rng.normal(0, SG, (n, 3))
+    acc = tr["acc"] + [0.02, -0.015, 0.01] + rng.normal(0, SA, (n, 3))     # 초기화에서는 가속도 바이어스를 0으로 둠
+    K = list(range(0, n + 1, every)); R0 = tr["R"][0]
+    # 단안 SfM 결과: 첫 키프레임 좌표계(c0)에서의 회전과, 스케일을 모르는 위치 (잡음 조금)
+    Rc = [R0.T @ tr["R"][k] @ Exp(rng.normal(0, np.radians(0.05), 3)) for k in K]
+    pc = [(R0.T @ (tr["P"][k] - tr["P"][0]) + rng.normal(0, 0.003, 3)) / s_true for k in K]
+    pre = [preintegrate(gyr[a:b], acc[a:b]) for a, b in zip(K[:-1], K[1:])]
+    vtrue = [R0.T @ tr["V"][k] for k in K]
+    return Rc, pc, pre, dict(s=s_true, g=R0.T @ G, v=np.array(vtrue))
+
+def align(Rc, pc, pre, g_norm=None, g0=None):
+    """미지수 x = (v_0, …, v_N, g, s). g_norm을 주면 |g|를 고정하고 g를 g0 근처 접평면 2자유도로 풂"""
+    N = len(Rc); nv = 3 * N
+    ng = 3 if g_norm is None else 2
+    if g_norm is not None:
+        gh = g0 / np.linalg.norm(g0); b1 = np.cross(gh, [1, 0, 0] if abs(gh[0]) &lt; 0.9 else [0, 0, 1]); b1 /= np.linalg.norm(b1)
+        Bt = np.c_[b1, np.cross(gh, b1)]; gfix = gh * g_norm
+    A = np.zeros((6 * (N - 1), nv + ng + 1)); y = np.zeros(6 * (N - 1))
+    for k, p in enumerate(pre):
+        t = p["dt"]; RT = Rc[k].T; r = 6 * k
+        # R_kᵀ ( s (p̄_{k+1} − p̄_k) − v_k t − ½ g t² ) = Δp
+        A[r:r + 3, 3 * k:3 * k + 3] = -RT * t
+        A[r:r + 3, -1] = RT @ (pc[k + 1] - pc[k])
+        # R_kᵀ ( v_{k+1} − v_k − g t ) = Δv
+        A[r + 3:r + 6, 3 * k:3 * k + 3] = -RT
+        A[r + 3:r + 6, 3 * k + 3:3 * k + 6] = RT
+        Gp, Gv = -0.5 * RT * t**2, -RT * t
+        if g_norm is None:
+            A[r:r + 3, nv:nv + 3] = Gp; A[r + 3:r + 6, nv:nv + 3] = Gv
+            y[r:r + 3], y[r + 3:r + 6] = p["dp"], p["dv"]
+        else:                                   # g = gfix + Bt w
+            A[r:r + 3, nv:nv + 2] = Gp @ Bt; A[r + 3:r + 6, nv:nv + 2] = Gv @ Bt
+            y[r:r + 3], y[r + 3:r + 6] = p["dp"] - Gp @ gfix, p["dv"] - Gv @ gfix
+    x = np.linalg.lstsq(A, y, rcond=None)[0]
+    sv = np.linalg.svd(A, compute_uv=False)
+    g = x[nv:nv + 3] if g_norm is None else gfix + Bt @ x[nv:nv + 2]
+    return x[:nv].reshape(N, 3), g, x[-1], sv[0] / sv[-1]
+
+def report(name, v, g, s, cond, ref):
+    ang = np.degrees(np.arccos(np.clip(g @ ref["g"] / np.linalg.norm(g) / 9.81, -1, 1)))
+    ve = np.sqrt(((v - ref["v"]) ** 2).sum(1).mean())
+    print(f"  {name}: 스케일 {s:.4f} (참 {ref['s']}), |g| {np.linalg.norm(g):.3f}, 중력 방향 오차 {ang:.3f}°, 속도 RMS 오차 {ve * 100:.2f} cm/s, 조건수 {cond:.0f}")
+
+if __name__ == "__main__":
+    Rc, pc, pre, ref = make()
+    print(f"키프레임 {len(Rc)}개 (0.1 s 간격, 3 s), 단안 SfM 위치는 참 위치의 1/{ref['s']}배")
+    v, g, s, c = align(Rc, pc, pre); report("선형 풀이   ", v, g, s, c, ref)
+    for _ in range(3): v, g, s, c = align(Rc, pc, pre, 9.81, g)
+    report("|g| 고정 다듬기", v, g, s, c, ref)
+    print("\n같은 회전, 같은 잡음이지만 등속 직선으로 움직인 경우 (가속도 0)")
+    Rc, pc, pre, ref = make(const_vel=True)
+    v, g, s, c = align(Rc, pc, pre); report("선형 풀이   ", v, g, s, c, ref)
+    print("\n움직인 시간에 따른 스케일 오차 (흔들리며 움직인 경우, 다듬기 뒤)")
+    for T in (0.5, 1.0, 2.0, 4.0):
+        errs = []
+        for _ in range(10):
+            Rc, pc, pre, ref = make(T)
+            v, g, s, c = align(Rc, pc, pre)
+            for _ in range(3): v, g, s, c = align(Rc, pc, pre, 9.81, g)
+            errs.append(abs(s / ref["s"] - 1) * 100)
+        print(f"  {T:.1f} s: 스케일 오차 중앙값 {np.median(errs):.2f}%, 최대 {max(errs):.2f}%")</code></pre>
+<pre><code>키프레임 31개 (0.1 s 간격, 3 s), 단안 SfM 위치는 참 위치의 1/2.37배
+  선형 풀이   : 스케일 2.3641 (참 2.37), |g| 9.812, 중력 방향 오차 0.176°, 속도 RMS 오차 0.75 cm/s, 조건수 22
+  |g| 고정 다듬기: 스케일 2.3639 (참 2.37), |g| 9.810, 중력 방향 오차 0.176°, 속도 RMS 오차 0.80 cm/s, 조건수 22
+
+같은 회전, 같은 잡음이지만 등속 직선으로 움직인 경우 (가속도 0)
+  선형 풀이   : 스케일 0.0031 (참 2.37), |g| 9.816, 중력 방향 오차 0.151°, 속도 RMS 오차 109.49 cm/s, 조건수 359
+
+움직인 시간에 따른 스케일 오차 (흔들리며 움직인 경우, 다듬기 뒤)
+  0.5 s: 스케일 오차 중앙값 15.94%, 최대 25.60%
+  1.0 s: 스케일 오차 중앙값 3.50%, 최대 4.95%
+  2.0 s: 스케일 오차 중앙값 1.39%, 최대 2.24%
+  4.0 s: 스케일 오차 중앙값 0.90%, 최대 1.21%</code></pre>
+  <ul>
+    <li>충분히 흔들며 움직이면 선형 풀이 한 번으로 스케일이 0.3% 안에서, 중력 방향이 0.2° 안에서 나온다. 중력 크기를 고정하는 다듬기는 이미 좋은 해를 거의 바꾸지 않는다. 잡음이 크거나 키프레임이 적을 때 효과가 크다.</li>
+    <li>등속 직선으로 움직이면 스케일이 완전히 엉뚱하게 나온다. 가속도가 0이면 위치 식에서 s(p̄<sub>k+1</sub> − p̄<sub>k</sub>)와 v<sub>k</sub>Δt가 서로를 상쇄할 수 있어(속도를 키우고 스케일을 키우면 그대로) 스케일이 관측되지 않는다. 연습문제 5에서 이것을 직접 확인한다.</li>
+    <li>움직인 시간이 짧을수록 스케일이 나빠진다. 0.5 s면 16%, 2 s면 1.4%다. 4 s에서도 1% 밑으로 잘 내려가지 않는 것은 초기화에서 0으로 둔 가속도 바이어스 때문이다. 초기화 뒤 VIO 최적화가 바이어스와 함께 스케일을 계속 다듬는다.</li>
+  </ul>
+
+  <h2>16. 디버깅 체크리스트</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>증상</th><th>먼저 의심할 것</th><th>확인 방법</th></tr></thead>
+    <tbody>
+      <tr><td>켜자마자 추정이 아래로 떨어지거나 날아감</td><td>중력 부호나 단위(g 단위 대 m/s²), 가속도계 축 방향, 초기 자세에서 중력을 안 뺌</td><td>정지 상태의 가속도계 평균이 (0, 0, +9.81) 근처인지(몸체 z가 위일 때), 단위 변환</td></tr>
+      <tr><td>빠르게 회전할 때만 재투영 오차가 튀고 추정이 늦게 따라옴</td><td>카메라-IMU 시간 오프셋</td><td>t<sub>d</sub>를 상태에 넣어 추정, 회전 속도와 잔차 크기의 상관관계</td></tr>
+      <tr><td>천천히 움직여도 회전 추정이 카메라와 계속 다툼</td><td>외부 파라미터 회전 R<sub>bc</sub> 오류</td><td>Kalibr 재보정, 순수 회전 구간에서 카메라 회전과 적분한 자이로 회전 비교</td></tr>
+      <tr><td>스케일이 몇 % 틀린 채로 굳어 있음</td><td>초기화 구간의 움직임 부족, 가속도 바이어스 미추정, 가속도계 스케일 인자 오차</td><td>초기화 직후와 몇 분 뒤 스케일 비교, 알려진 거리(복도 길이)로 확인</td></tr>
+      <tr><td>정지해 있으면 위치가 천천히 흘러감</td><td>바이어스 추정 불량, 잡음 설정이 너무 작음, 정지 감지 없음</td><td>정지 중 바이어스 추정값의 변화, 영속도 갱신(ZUPT) 추가</td></tr>
+      <tr><td>yaw 공분산이 계속 줄어들고 추정이 과신함</td><td>서로 다른 선형화 지점의 야코비안 혼합</td><td>yaw 방향 정보가 0인지 확인, FEJ나 관측 가능성 제약 적용(12강 8절)</td></tr>
+      <tr><td>차량이 고속도로를 달릴 때 스케일과 위치가 흔들림</td><td>등속 직선 운동에서 스케일 관측 불가</td><td>가속도 크기와 스케일 추정 분산의 관계, 바퀴 속도계나 GPS 추가</td></tr>
+      <tr><td>잔차가 진동하며 수렴하지 않음</td><td>IMU 정보 행렬이 너무 큼(잡음을 데이터시트 그대로), 진동이 IMU에 섞임</td><td>IMU 인자 χ² 평균이 자유도 근처인지, 잡음 설정을 키워 보기, IMU 장착부 방진</td></tr>
+      <tr><td>키프레임 간격이 길어지면 추정이 나빠짐</td><td>사전적분 구간이 길어 공분산이 커지고 1차 바이어스 보정이 깨짐</td><td>키프레임 최대 간격 제한, 바이어스 변화가 클 때 재적분</td></tr>
+    </tbody>
+  </table></div>
+  <p>VIO를 디버깅할 때는 IMU만 따로, 카메라만 따로 먼저 확인하자. IMU 데이터를 정지 상태로 몇 분 기록해 평균(바이어스와 중력)과 표준편차(잡음)를 보고, 데이터를 짧게 적분해 손으로 움직인 궤적과 대충 맞는지 본다. 카메라만으로 VO가 잘 되는지도 따로 확인한다. 둘이 각각 멀쩡한데 합치면 안 된다면 거의 항상 외부 파라미터, 시간 오프셋, 좌표계 규약(R<sub>wb</sub> 대 R<sub>bw</sub>, 쿼터니언 순서) 중 하나다.</p>
+
+  <h2>17. 핵심 정리</h2>
+  <ol class="sum">
+    <li>카메라와 IMU는 상보적이다. IMU는 스케일, 중력 방향, 빠른 움직임을 주고, 카메라는 IMU의 드리프트를 붙잡고 바이어스를 관측 가능하게 만든다.</li>
+    <li>자이로는 ω̃ = ω + b<sub>g</sub> + n<sub>g</sub>, 가속도계는 비력 ã = Rᵀ(a − g) + b<sub>a</sub> + n<sub>a</sub>를 잰다. 정지한 가속도계는 위쪽 9.81을 읽는다.</li>
+    <li>잡음 밀도 σ<sub>c</sub>는 이산 표준편차 σ<sub>c</sub>/√Δt가 된다. 바이어스는 랜덤 워크로 모델링하고 상태에 넣어 추정한다.</li>
+    <li>IMU만 적분하면 가속도 바이어스와 기울기 오차는 t², 자이로 바이어스는 t³로 위치 오차를 키운다. 작은 기울기도 중력 누설 때문에 큰 오차를 만든다.</li>
+    <li>강한 결합은 재투영 오차와 IMU 측정을 하나의 추정 문제에 넣는다. 필터(MSCKF)와 최적화(VINS-Mono, OKVIS, ORB-SLAM3) 모두 쓰인다.</li>
+    <li>사전적분은 키프레임 i의 몸체 좌표에서 적분해 상태와 무관한 ΔR, Δv, Δp를 만든다. 상태와는 R<sub>j</sub> = R<sub>i</sub>ΔR, v<sub>j</sub> = v<sub>i</sub> + gΔt + R<sub>i</sub>Δv, p<sub>j</sub> = p<sub>i</sub> + v<sub>i</sub>Δt + ½gΔt² + R<sub>i</sub>Δp로 이어진다.</li>
+    <li>사전적분의 공분산은 측정마다 선형화한 전파로 구하고, 그 역이 IMU 인자의 정보 행렬이다.</li>
+    <li>바이어스가 바뀌면 미리 계산한 야코비안으로 1차 보정해 다시 적분을 피한다. 변화가 크면 재적분한다.</li>
+    <li>VIO는 위치 3자유도와 yaw 1자유도가 관측 불가능하고, roll, pitch, 스케일은 관측 가능하다. 등속 직선 운동, 회전 없는 운동에서는 더 많은 방향이 관측 불가능해진다.</li>
+    <li>초기화는 단안 SfM, 자이로 바이어스, 속도·중력·스케일의 선형 정렬, 중력 다듬기 순서로 하며, 충분한 가속과 회전이 있는 움직임이 필요하다.</li>
+  </ol>
+
+  <h2>18. 더 읽을거리</h2>
+  <ul>
+    <li>C. Forster, L. Carlone, F. Dellaert, D. Scaramuzza, "On-Manifold Preintegration for Real-Time Visual-Inertial Odometry", IEEE T-RO 2017. 사전적분의 표준 참고문헌. 부록에 야코비안 전체가 있다.</li>
+    <li>T. Lupton, S. Sukkarieh, "Visual-Inertial-Aided Navigation for High-Dynamic Motion in Built Environments Without Initial Conditions", IEEE T-RO 2012. 사전적분의 출발점.</li>
+    <li>A. Mourikis, S. Roumeliotis, "A Multi-State Constraint Kalman Filter for Vision-aided Inertial Navigation", ICRA 2007. P. Geneva 외, "OpenVINS: A Research Platform for Visual-Inertial Estimation", ICRA 2020.</li>
+    <li>S. Leutenegger 외, "Keyframe-Based Visual-Inertial Odometry Using Nonlinear Optimization", IJRR 2015 (OKVIS).</li>
+    <li>T. Qin, P. Li, S. Shen, "VINS-Mono: A Robust and Versatile Monocular Visual-Inertial State Estimator", IEEE T-RO 2018. 소스의 integration_base.h(사전적분), imu_factor.h, initial_aligment.cpp.</li>
+    <li>C. Campos, J. M. M. Montiel, J. D. Tardós, "Inertial-Only Optimization for Visual-Inertial Initialization", ICRA 2020. ORB-SLAM3의 관성 초기화.</li>
+    <li>J. Rehder 외, "Extending kalibr: Calibrating the Extrinsics of Multiple IMUs and of Individual Axes", ICRA 2016. P. Furgale 외, "Unified Temporal and Spatial Calibration for Multi-Sensor Systems", IROS 2013.</li>
+    <li>G. Huang, "Visual-Inertial Navigation: A Concise Review", ICRA 2019. VIO 전반과 관측 가능성.</li>
+    <li>J. Solà, "Quaternion kinematics for the error-state Kalman filter", 2017. IMU 운동 방정식과 오차 상태 필터의 친절한 유도.</li>
+  </ul>
+  <p><b>다음 강 예고</b>: 마지막 15강은 지금까지 배운 모든 조각이 실제로 어떻게 맞물리는지 ORB-SLAM3의 코드를 따라가며 확인한다. 트래킹, 로컬 매핑, 루프 클로징 세 스레드의 구조와 데이터 흐름, 아틀라스와 지도 병합, 단안·스테레오·RGB-D·관성 모드가 코드에서 갈리는 지점, EuRoC와 TUM 데이터로 돌려 보고 평가하는 방법을 다루고, 강의 전체를 정리한다.</p>
+
+  <h2>연습문제</h2>
+  <p>답을 아래 칸에 적어 두자. 적은 답은 이 브라우저에 저장되고, <b>답안 전체 복사</b>를 누르면 모든 답을 한 번에 복사할 수 있음. 해설은 15강이 열릴 때 이 페이지에 함께 추가됨. 1~4번은 필수, 5번은 도전 문제다.</p>
+
+  <div class="ex"><h4>문제 1 · 계산</h4><p>어떤 IMU의 가속도 바이어스가 0.02 m/s², 기울기 오차가 0.2°, 자이로 바이어스가 0.05°/s다. (1) 각 오차원이 홀로 있을 때 위치 오차가 1 m가 되는 시간을 각각 구하자. (2) 3 s 시점에는 어느 것이 가장 큰가? (3) 이 IMU를 200 Hz 대신 1 kHz로 샘플링하면 (1)의 답이 바뀌는가? 이유와 함께 쓰자.</p><label for="a1">내 답</label><textarea id="a1"></textarea></div>
+  <div class="ex"><h4>문제 2 · 계산</h4><p>위아래로만 움직이는 IMU가 있다. 몸체 z축이 월드 z축(위)과 일치하고 회전은 없다. 0.1 s 간격으로 z축 가속도계가 10.81, 10.81, 9.81 m/s²를 읽었고 바이어스 추정은 0이다. g<sub>w</sub> = (0, 0, −9.81). (1) Δv, Δp(z 성분)를 구하자. (2) v<sub>i</sub> = 0, p<sub>i</sub> = 0일 때 v<sub>j</sub>, p<sub>j</sub>를 구하고, 참 가속도로 직접 적분한 값과 맞는지 확인하자. (3) 가속도 바이어스가 0.1 m/s²로 추정되었다면 보정한 Δv, Δp와 v<sub>j</sub>, p<sub>j</sub>는?</p><label for="a2">내 답</label><textarea id="a2"></textarea></div>
+  <div class="ex"><h4>문제 3 · 개념</h4><p>(1) 사전적분을 월드 좌표가 아니라 키프레임 i의 몸체 좌표에서 하는 이유를, 월드 좌표에서 적분하면 무엇이 필요해지는지로 설명하자. (2) 가속도계가 roll과 pitch는 알려 주지만 yaw는 알려 주지 못하는 이유를 쓰자. 자력계(나침반)를 더하면 무엇이 바뀌는가? (3) 단안 카메라로 느슨한 결합 VIO를 만들 때 생기는 어려움 두 가지를 쓰자.</p><label for="a3">내 답</label><textarea id="a3"></textarea></div>
+  <div class="ex"><h4>문제 4 · 함정</h4><p>동료가 단안 VIO를 시험하면서 세 가지를 보고했다. (가) 장치를 책상 위에 둔 채 시스템을 켜고 초기화가 끝난 뒤 들고 걸었더니, 스케일이 20% 틀렸고 천천히 아래로 가라앉는다. (나) 걷는 동안은 괜찮은데 고개를 빠르게 돌릴 때마다 지도가 잠깐 흔들린다. (다) 자동차에 달고 고속도로를 일정한 속도로 달리면 몇 분 뒤 지도 크기가 서서히 변한다. 각각의 원인을 추정하고 확인 방법과 대책을 쓰자.</p><label for="a4">내 답</label><textarea id="a4"></textarea></div>
+  <div class="ex"><h4>문제 5 · 도전</h4><p>13절의 정렬 식을 분석하자. 첫 키프레임 좌표계에서 생각하고 회전 R<sub>k</sub>는 정확히 안다고 하자. (1) 참 운동이 등속(v<sub>k</sub> = v, 가속도 0)일 때, 참 해 (v, g, s)에서 λ배 바꾼 (λv, g, λs)도 모든 식을 만족함을 보이자. (2) 참 운동이 월드 좌표에서 등가속도 a일 때, (λv<sub>k</sub>, g + (λ − 1)a, λs)도 모든 식을 만족함을 보이자. (3) (2)의 경우 중력 크기를 9.81로 고정하면 λ가 어떻게 제한되는지 쓰자. 이 결과가 13절의 "충분한 움직임"과 어떻게 연결되는가?</p><label for="a5">내 답</label><textarea id="a5"></textarea></div>
+
+  <div class="bar"><button class="btn pri" id="copyAns" type="button">답안 전체 복사</button><label class="done"><input type="checkbox" id="doneChk"> 이 강의 완료로 표시</label><span class="flash" id="ansMsg"></span></div>
+
+  <nav class="pn" id="pn" aria-label="이전 다음 강의"></nav>
+</article>
+<aside class="toc" id="toc" aria-label="목차"></aside>
+</div>
+
+<footer class="band foot"><div class="in"><span>Visual SLAM 강의노트 · 진도와 답안은 이 브라우저에만 저장됨.</span><a href="../index.html">홈으로</a></div></footer>
+
+<script src="../assets/app.js"></script>
+<script src="../assets/lesson-14.js"></script>
+<script>{ window.SLAM.lessonPage(14); }</script>
+</body>
+</html>
