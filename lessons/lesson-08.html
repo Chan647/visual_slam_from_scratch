@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>8강 에피폴라 기하 · Visual SLAM 강의노트</title>
+<meta name="claude:search" content="Visual SLAM 강의노트 8강. 에피폴라 기하, 에피폴과 에피폴라 선, 필수 행렬 E와 기본 행렬 F, 8점 알고리즘과 하틀리 정규화, E에서 회전과 이동 복원, 5점 알고리즘, RANSAC과 샘프슨 거리, 호모그래피와 퇴화 경우를 다루는 한국어 강의 페이지. 에피폴라 선 실험실, 손 계산 예제, numpy 코드, 연습문제가 있음.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;700&family=Noto+Sans+KR:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-root="../">
+<header class="top"><div class="top-in">
+  <a class="logo" href="../index.html"><i></i>Visual SLAM 강의노트</a>
+  <nav class="menu" aria-label="주 메뉴"><a href="../index.html">홈</a><a href="../index.html#curriculum">커리큘럼</a><a href="../index.html#how">공부 방법</a><a href="lesson-07.html">7강</a><a href="lesson-08.html" aria-current="page">8강</a></nav>
+</div></header>
+
+<div class="doc">
+<article>
+  <p class="crumb"><a href="../index.html#curriculum">커리큘럼</a> › 파트 2 · 카메라 기하 › 8강</p>
+  <h1>에피폴라 기하</h1>
+  <p class="lede">7강에서 두 장 사이의 점 대응을 얻었다. 아직 3D 지도는 없고, 두 카메라가 서로 어떻게 놓여 있는지도 모른다. 이 강의는 점 대응만으로 두 카메라 사이의 회전과 이동 방향을 구하는 방법을 다룬다. 한 장의 점이 다른 장에서는 반드시 한 직선 위에 있어야 한다는 에피폴라 제약에서 출발해, 그 제약을 행렬 하나로 담은 필수 행렬과 기본 행렬을 유도하고, 8점 알고리즘으로 구한 뒤 회전과 이동으로 분해한다. 7강이 남긴 오답 매칭은 RANSAC으로 걸러 내고, 평면 장면과 순수 회전처럼 이 방법이 무너지는 경우와 호모그래피도 정리함. 단안 SLAM의 초기화(11강)가 바로 이 강의의 내용이다.</p>
+
+  <div class="goal">
+    <div><b>이 강의를 마치면</b><ul>
+      <li>에피폴, 에피폴라 평면, 에피폴라 선을 그림으로 설명함</li>
+      <li>공면 조건에서 필수 행렬 E = [t]×R을 유도함</li>
+      <li>기본 행렬 F와 E의 관계, 각각의 자유도와 랭크를 설명함</li>
+      <li>정규화한 8점 알고리즘으로 F를 구현함</li>
+      <li>E를 SVD로 분해해 네 후보 중 올바른 (R, t)를 고름</li>
+      <li>RANSAC의 반복 횟수를 계산하고 샘프슨 거리로 인라이어를 판정함</li>
+      <li>평면 장면과 순수 회전에서 F가 무너지는 이유와 호모그래피를 설명함</li>
+    </ul></div>
+    <div><b>준비물</b><p>1강의 강체 변환과 외적, 3강의 반대칭 행렬 [ω]×, 6강의 정규화 좌표, 7강의 매칭과 이상치. SVD의 정의와 "최소 특이값의 오른쪽 특이 벡터가 Ax = 0의 최소제곱 해"라는 사실.</p><b>예상 시간</b><p>읽기 2시간 30분, 예제와 코드 1시간 30분, 연습문제 1시간</p></div>
+  </div>
+
+  <div class="lab">
+    <div class="fig" role="img" aria-label="카메라 1 이미지의 한 점에 대응하는 카메라 2 이미지의 에피폴라 선과 에피폴, 깊이별 대응 위치를 그린 그림"><svg id="svg8"></svg></div>
+    <div class="panel">
+      <div class="res"><b>에피폴 e₂</b><span class="big" id="res8"></span></div>
+      <div class="ctl"><label for="pu">카메라 1의 점 u <output id="puo"></output></label><input type="range" id="pu" min="20" max="620" step="5" value="450"></div>
+      <div class="ctl"><label for="pv">카메라 1의 점 v <output id="pvo"></output></label><input type="range" id="pv" min="20" max="460" step="5" value="170"></div>
+      <div class="ctl"><label for="bx">카메라 2 옆 이동 <output id="bxo"></output></label><input type="range" id="bx" min="-1" max="1" step="0.05" value="0.5"></div>
+      <div class="ctl"><label for="bz">카메라 2 앞 이동 <output id="bzo"></output></label><input type="range" id="bz" min="-1" max="1" step="0.05" value="0.15"></div>
+      <div class="ctl"><label for="yaw">카메라 2 회전(요) <output id="yawo"></output></label><input type="range" id="yaw" min="-20" max="20" step="1" value="-6"></div>
+      <div class="bar" style="margin-top:0"><button class="btn" id="side8" type="button">옆으로만</button><button class="btn" id="fwd8" type="button">앞으로만</button><button class="btn" id="rot8" type="button">회전만</button><button class="btn" id="reset8" type="button">처음으로</button></div>
+    </div>
+  </div>
+  <div class="mats" id="mats8"></div>
+  <p class="cap">실험실: 왼쪽 이미지의 빨간 점은 3D에서 카메라 1로부터 뻗어 나가는 광선이다. 그 광선 위의 점을 깊이 0.6 m부터 30 m까지 카메라 2에 투영하면(파란 점) 모두 한 직선, 빨간 에피폴라 선 위에 놓인다. 광선이 무한히 멀어진 끝은 네모, 카메라 1의 중심이 카메라 2에 찍히는 곳이 에피폴 e₂다. 왼쪽의 회색 점 아홉 개에 대한 에피폴라 선(점선)이 모두 e₂에서 만나는 것도 확인하자(2절). <b>옆으로만</b> 움직이면 에피폴이 무한히 멀어져 선들이 수평으로 평행해지고(스테레오), <b>앞으로만</b> 움직이면 에피폴이 화면 가운데에 생겨 선들이 방사형으로 퍼진다. <b>회전만</b> 하면 이동이 0이라 모든 깊이가 한 점에 찍히고 에피폴라 선이 생기지 않는다(10절의 퇴화).</p>
+
+  <h2>1. 두 장의 사진에서 움직임을</h2>
+  <p>Visual SLAM의 기하 문제는 무엇이 주어졌느냐에 따라 세 가지로 나뉨.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>문제</th><th>주어진 것</th><th>구하는 것</th><th>방법</th><th>강의</th></tr></thead>
+    <tbody>
+      <tr><td>2D-2D</td><td>두 이미지의 점 대응</td><td>상대 회전 R, 이동 방향 t</td><td>에피폴라 기하, 호모그래피</td><td>8강</td></tr>
+      <tr><td>3D-2D</td><td>지도의 3D 점과 이미지 점</td><td>카메라 pose</td><td>PnP</td><td>9강</td></tr>
+      <tr><td>3D-3D</td><td>두 3D 점군의 대응</td><td>상대 pose (스케일 포함 가능)</td><td>ICP, 우메야마(Umeyama)</td><td>9강, 13강</td></tr>
+    </tbody>
+  </table></div>
+  <p>단안 SLAM을 처음 켜면 지도가 없으므로 2D-2D 문제부터 풀어야 한다. 두 장에서 상대 pose를 구하고(이 강의), 그 pose로 점들을 삼각측량해 첫 지도를 만들고(9강), 이후로는 지도와 새 이미지 사이의 3D-2D 문제로 카메라를 추적한다(11강). 이 강의는 그 첫 단추다.</p>
+
+  <h2>2. 에피폴라 기하의 용어</h2>
+<pre><code>                         P (3D 점)
+                        /\
+                       /  \
+                      /    \           에피폴라 평면: C1, C2, P가 만드는 평면
+          이미지 1   /      \   이미지 2
+         ┌────────x1─┐  ┌───x2─────────┐
+         │        /  │  │    \         │     x1, x2: P가 찍힌 점
+         │  e1   /   │  │     \  e2    │     e1, e2: 에피폴 (상대 카메라 중심이 찍힌 점)
+         └──────/────┘  └──────\───────┘     l2: x1에 대응하는 이미지 2의 에피폴라 선
+               /                \
+             C1 ─────────────── C2          기준선(baseline): 두 카메라 중심을 잇는 선</code></pre>
+  <ul>
+    <li><b>기준선</b>(baseline): 두 카메라 중심 C1, C2를 잇는 선분.</li>
+    <li><b>에피폴라 평면</b>: C1, C2, P 세 점이 만드는 평면. P가 달라지면 기준선을 축으로 돌아가는 다른 평면이 된다.</li>
+    <li><b>에피폴</b>(epipole) e1, e2: 기준선이 각 이미지 평면과 만나는 점. 즉 상대 카메라의 중심이 찍히는 위치다. 화면 밖에 있을 수도 있고, 옆으로만 움직이면 무한히 멀다.</li>
+    <li><b>에피폴라 선</b>: 에피폴라 평면이 이미지 평면과 만나는 직선. 모든 에피폴라 선은 에피폴을 지난다.</li>
+  </ul>
+  <p>핵심 관찰은 이것이다. x1만 알고 깊이를 모르면 P는 C1에서 x1 방향으로 뻗은 광선 위 어딘가에 있다(6강 5절). 이 광선 전체가 에피폴라 평면 안에 있으므로, 이미지 2에 찍힌 광선의 모습은 에피폴라 선 l2가 된다. 따라서 <b>x1의 짝 x2는 반드시 l2 위에 있다</b>. 이것이 에피폴라 제약이고, 실험실의 파란 점들이 모두 빨간 선 위에 놓이는 이유다. 깊이가 다르면 선 위의 위치만 달라짐.</p>
+
+  <h2>3. 필수 행렬</h2>
+  <h3>공면 조건</h3>
+  <p>이 그림을 식으로 옮겨 보자. 카메라 1 좌표에서 카메라 2 좌표로의 변환을 P<sub>2</sub> = R P<sub>1</sub> + t라 하자(1강의 T<sub>21</sub>). 정규화 좌표(6강)를 x<sub>1</sub> = P<sub>1</sub>/Z<sub>1</sub>, x<sub>2</sub> = P<sub>2</sub>/Z<sub>2</sub>로 쓰면(셋째 성분이 1인 3차원 벡터)</p>
+<pre><code>Z2 x2 = Z1 R x1 + t</code></pre>
+  <p>양변에 t와의 외적 [t]×를 곱하면 t 항이 사라진다(t × t = 0).</p>
+<pre><code>Z2 [t]× x2 = Z1 [t]× R x1</code></pre>
+  <p>왼쪽의 [t]×x<sub>2</sub>는 x<sub>2</sub>와 수직인 벡터이므로, 양변에 x<sub>2</sub>ᵀ를 곱하면 왼쪽이 0이 된다.</p>
+<pre><code>0 = Z1 x2ᵀ [t]× R x1       →      x2ᵀ E x1 = 0,       E = [t]× R</code></pre>
+  <p>이 3×3 행렬 E가 <b>필수 행렬</b>(essential matrix)이다. 깊이 Z<sub>1</sub>, Z<sub>2</sub>가 식에서 사라졌다는 점이 중요함. 3D 점을 몰라도 대응점 쌍 하나가 E에 대한 식 하나를 준다. 기하학적으로 이 식은 세 벡터 x<sub>2</sub>, t, Rx<sub>1</sub>(모두 카메라 2 좌표로 적은 광선 2, 기준선, 광선 1)이 한 평면(에피폴라 평면) 위에 있다는 공면 조건이다. 스칼라 삼중곱 x<sub>2</sub> · (t × Rx<sub>1</sub>) = 0과 같다.</p>
+
+  <h2>4. 기본 행렬</h2>
+  <p>정규화 좌표 대신 픽셀 좌표 u = Kx로 쓰면 x = K⁻¹u이므로</p>
+<pre><code>u2ᵀ K⁻ᵀ E K⁻¹ u1 = 0      →      u2ᵀ F u1 = 0,       F = K⁻ᵀ [t]× R K⁻¹</code></pre>
+  <p>F가 <b>기본 행렬</b>(fundamental matrix)이다. 두 카메라의 내부 파라미터가 다르면 K<sub>2</sub>⁻ᵀ E K<sub>1</sub>⁻¹로 쓴다. E는 보정된 카메라(K를 아는 경우)에, F는 보정되지 않은 카메라에 쓰는 셈이다. SLAM은 보통 K를 미리 알므로 E를 쓰는 것이 자연스럽지만, 픽셀 공간에서 바로 인라이어를 판정하기 편해서 F도 자주 쓴다(ORB-SLAM의 초기화는 F를 구한 뒤 E = KᵀFK로 바꿈).</p>
+  <h3>에피폴라 선과 에피폴</h3>
+  <ul>
+    <li>u1에 대응하는 이미지 2의 에피폴라 선은 l<sub>2</sub> = F u<sub>1</sub>이다. 벡터 (a, b, c)가 직선 au + bv + c = 0을 나타내고(동차 좌표의 직선), u2ᵀl<sub>2</sub> = 0이 "u2가 그 선 위에 있다"는 뜻이다. 반대로 l<sub>1</sub> = Fᵀu<sub>2</sub>.</li>
+    <li>점 u2와 선 l<sub>2</sub> 사이의 거리는 |u2ᵀ F u1| / √(a² + b²)이고, 이것이 매칭이 에피폴라 제약을 얼마나 어기는지 픽셀 단위로 재는 기본 척도다.</li>
+    <li>모든 에피폴라 선이 에피폴을 지나므로 e<sub>2</sub>ᵀ F u<sub>1</sub> = 0이 모든 u1에 대해 성립한다. 따라서 Fᵀe<sub>2</sub> = 0, Fe<sub>1</sub> = 0이다. 에피폴은 F의 영공간(null space)이고, SVD로 구한다. E의 경우 e<sub>2</sub> ∝ t(카메라 1 중심이 카메라 2 좌표로 t에 있으므로)다.</li>
+  </ul>
+
+  <h2>5. 성질과 자유도</h2>
+  <div class="scroll"><table>
+    <thead><tr><th></th><th>필수 행렬 E</th><th>기본 행렬 F</th></tr></thead>
+    <tbody>
+      <tr><td>정의</td><td>[t]×R</td><td>K⁻ᵀ[t]×RK⁻¹</td></tr>
+      <tr><td>좌표</td><td>정규화 좌표</td><td>픽셀 좌표</td></tr>
+      <tr><td>랭크</td><td>2</td><td>2</td></tr>
+      <tr><td>특이값</td><td>(σ, σ, 0): 두 개가 같음</td><td>(σ1, σ2, 0)</td></tr>
+      <tr><td>자유도</td><td>5 (회전 3 + 이동 방향 2)</td><td>7 (9 − 상수배 1 − det = 0 조건 1)</td></tr>
+      <tr><td>최소 점 수</td><td>5 (5점 알고리즘)</td><td>7 (7점), 선형으로는 8</td></tr>
+    </tbody>
+  </table></div>
+  <p>[t]×는 랭크 2이므로(t 방향 벡터를 0으로 보냄) E와 F도 랭크 2, 즉 행렬식이 0이다. [t]×의 특이값이 (|t|, |t|, 0)이고 회전을 곱해도 특이값은 변하지 않으므로 E의 특이값은 두 개가 같다. 이 두 성질은 잡음 섞인 추정값을 "진짜 E/F처럼" 고칠 때 쓴다(6절).</p>
+  <div class="note"><b>스케일은 사라진다:</b> x<sub>2</sub>ᵀ E x<sub>1</sub> = 0은 E에 어떤 상수를 곱해도 성립한다. E = [t]×R에서 t를 2배로 하면 E도 2배일 뿐이니, 에피폴라 기하로는 이동의 <b>방향</b>만 알고 크기는 모른다. 6강 5절에서 본 단안 카메라의 스케일 모호성이 여기서 다시 나온 것이다. 그래서 단안 SLAM의 초기화는 |t| = 1로 정하고, 그 기준으로 첫 지도의 크기를 임의로 정한다(ORB-SLAM은 첫 지도의 깊이 중앙값이 1이 되게 맞춤).</div>
+
+  <h2>6. 8점 알고리즘</h2>
+  <h3>선형 방정식으로</h3>
+  <p>u<sub>2</sub>ᵀFu<sub>1</sub> = 0을 F의 아홉 원소 f = (F11, F12, …, F33)에 대해 풀어 쓰면, 대응 하나가 선형 식 하나가 된다.</p>
+<pre><code>u1 = (u, v, 1),  u2 = (u', v', 1)
+
+[ u'u   u'v   u'   v'u   v'v   v'   u   v   1 ] · f = 0</code></pre>
+  <p>대응 n개를 쌓으면 Af = 0(A는 n × 9)이다. f는 상수배를 빼면 8개의 미지수이므로 대응 8개로 풀린다. 잡음이 있으면 정확히 0이 되는 해가 없으니 |f| = 1 조건에서 |Af|를 최소화하고, 이 해는 A의 가장 작은 특이값에 대응하는 오른쪽 특이 벡터(Vᵀ의 마지막 행)다.</p>
+  <h3>랭크 2 강제</h3>
+  <p>위에서 구한 F는 잡음 때문에 랭크가 3이다. 그러면 에피폴라 선들이 한 점(에피폴)에서 만나지 않음. 그래서 F를 SVD한 뒤 가장 작은 특이값을 0으로 바꿔 가장 가까운 랭크 2 행렬로 고친다.</p>
+<pre><code>F = U diag(σ1, σ2, σ3) Vᵀ     →     F' = U diag(σ1, σ2, 0) Vᵀ
+E라면 σ = (σ1 + σ2)/2 로 두어   E' = U diag(σ, σ, 0) Vᵀ</code></pre>
+  <h3>하틀리 정규화</h3>
+  <p>픽셀 좌표를 그대로 쓰면 A의 열들 크기가 크게 다르다. u'u는 10⁵ 정도인데 마지막 열은 1이다. 이러면 A의 조건수가 엄청나게 커져서(5강 2절) 작은 잡음에도 해가 크게 흔들림. 하틀리(Hartley)는 각 이미지의 점들을 평균이 원점, 원점까지의 평균 거리가 √2가 되도록 옮기고 줄인 뒤(변환 T<sub>1</sub>, T<sub>2</sub>) 8점 알고리즘을 풀고, 마지막에 F = T<sub>2</sub>ᵀ F̂ T<sub>1</sub>로 되돌리라고 제안했다. 이 간단한 처리 하나로 정확도가 크게 좋아진다. 13절 코드에서 정규화 없이 8점만 쓰면 에피폴라 거리가 14 px, 정규화하면 2 px로 일곱 배 차이가 나는 것을 확인하자. 6강의 호모그래피 DLT에서 같은 정규화를 쓴 것도 같은 이유다.</p>
+
+  <h2>7. E에서 R, t 복원</h2>
+  <h3>SVD 분해</h3>
+  <p>E를 SVD해서 E = U diag(1, 1, 0) Vᵀ로 쓰자(det U = det V = 1이 되게 부호를 맞춤). 다음 행렬 W를 두면</p>
+<pre><code>W = [ 0 −1  0 ]
+    [ 1  0  0 ]          (z축 둘레 90° 회전)
+    [ 0  0  1 ]
+
+R = U W Vᵀ   또는   U Wᵀ Vᵀ
+t = +u3      또는   −u3          (u3: U의 셋째 열, |t| = 1)</code></pre>
+  <p>조합하면 네 가지 (R, t) 후보가 나온다. 모두 같은 E를 주므로(부호와 상수배까지) 대응점만으로는 구분되지 않음. 네 후보는 기하학적으로 이런 관계다. t의 부호가 다른 둘은 카메라 2가 기준선 반대쪽에 있는 경우이고, R이 다른 둘은 카메라 2가 기준선을 축으로 180° 돌아간 경우(twisted pair)다.</p>
+  <h3>치랄리티 검사</h3>
+  <p>올바른 후보를 고르는 기준은 물리적이다. 실제로 관측된 3D 점은 <b>두 카메라 모두의 앞</b>(깊이 &gt; 0)에 있어야 한다. 그래서 네 후보 각각으로 대응점들을 삼각측량해서(9강) 두 카메라 앞에 있는 점의 수를 세고, 가장 많은 후보를 고른다. 이것을 치랄리티(cheirality) 검사라 한다. 잡음이 없다면 올바른 후보에서는 모든 점이 앞에, 나머지 셋에서는 대부분이 한쪽 카메라 뒤에 놓인다. 13절 코드의 결과(0, 100, 0, 0)가 그 모습이다.</p>
+  <p>ORB-SLAM은 여기에 조건을 더 붙인다. 가장 좋은 후보의 앞쪽 점 수가 두 번째 후보보다 확연히 많고(0.7배 이상 차이), 삼각측량한 점들의 시차(두 광선 사이의 각도)가 충분해야(1° 이상) 초기화를 받아들임. 기준선이 너무 짧으면 네 후보가 모두 비슷하게 그럴듯해지기 때문이다.</p>
+
+  <h2>8. 5점 알고리즘과 다른 방법들</h2>
+  <ul>
+    <li><b>7점 알고리즘</b>: F의 자유도 7에 맞춰 대응 7개와 det F = 0 조건으로 푼다. 3차 방정식이라 해가 1개 또는 3개 나옴.</li>
+    <li><b>5점 알고리즘</b>(Nistér, 2004): K를 아는 경우 E의 자유도 5에 맞춰 대응 5개로 푼다. 10차 다항식을 풀어 최대 10개의 해가 나오고, 다른 점으로 골라낸다. 필요한 점이 적어 RANSAC 반복이 크게 줄고(9절의 표), 평면 장면에서도 퇴화하지 않는 장점이 있음. OpenCV <code>findEssentialMat</code>의 기본이다.</li>
+    <li><b>비선형 정밀화</b>: 선형 해를 초깃값으로 모든 인라이어의 샘프슨 거리(9절) 제곱합을 5강의 LM으로 최소화한다. 다만 SLAM에서는 곧바로 삼각측량과 번들 조정(10강)으로 넘어가 거기서 함께 정밀화하는 경우가 많다.</li>
+  </ul>
+
+  <h2>9. RANSAC</h2>
+  <h3>아이디어</h3>
+  <p>7강의 매칭에는 검사를 다 해도 오답이 섞여 있다. 8점 알고리즘은 최소제곱이라 오답 하나가 결과를 크게 끌고 간다(5강 9절). 13절 코드에서 35%의 이상치를 섞은 채 모든 점으로 F를 구하면 인라이어의 에피폴라 거리가 22 px나 된다. RANSAC(RANdom SAmple Consensus)은 다른 방식으로 접근함.</p>
+<pre><code>반복:
+  1. 대응점 중 최소 개수 s개(8점이면 8, 5점이면 5)를 무작위로 뽑는다
+  2. 그 s개로 모델(F 또는 E)을 계산한다
+  3. 모든 대응점의 오차를 재서 문턱 안에 드는 점(인라이어)을 센다
+  4. 지금까지 가장 많은 인라이어를 얻었으면 기억한다
+끝나면: 가장 좋은 모델의 인라이어 전체로 모델을 다시 계산한다</code></pre>
+  <p>s개가 모두 인라이어인 표본을 한 번이라도 뽑으면, 그 표본의 모델은 다른 인라이어들과도 잘 맞아 큰 지지를 얻는다. 이상치가 섞인 표본은 엉뚱한 모델을 만들고 지지를 거의 받지 못함. 그래서 "가장 많은 지지를 받은 모델"이 정답일 가능성이 높다.</p>
+  <h3>반복 횟수</h3>
+  <p>인라이어 비율이 w이면 s개가 모두 인라이어일 확률은 w<sup>s</sup>이다. N번 반복해서 한 번도 성공하지 못할 확률이 1 − p 이하가 되려면</p>
+<pre><code>(1 − w^s)^N ≤ 1 − p       →       N = log(1 − p) / log(1 − w^s)</code></pre>
+  <p>w = 0.5, p = 0.99일 때 s = 8이면 1177번, s = 5면 146번이다. 표본 크기가 반복 횟수를 지수적으로 바꾸므로, 적은 점으로 푸는 알고리즘(5점, 9강의 P3P)이 RANSAC 안에서 크게 유리하다. w는 미리 모르므로, 지금까지 찾은 가장 좋은 인라이어 비율로 N을 계속 갱신하는 적응형 RANSAC이 표준이다(13절 코드).</p>
+  <h3>오차 척도와 문턱</h3>
+  <p>점과 에피폴라 선의 거리를 양쪽에서 재도 되지만, 더 좋은 척도는 <b>샘프슨 거리</b>(Sampson distance)다. "두 점을 얼마나 옮겨야 에피폴라 제약을 정확히 만족하는가"의 1차 근사로, 진짜 기하 오차에 가까우면서도 계산이 싸다.</p>
+<pre><code>d_S² = (u2ᵀ F u1)² / ( (Fu1)₁² + (Fu1)₂² + (Fᵀu2)₁² + (Fᵀu2)₂² )</code></pre>
+  <p>문턱은 4강의 카이제곱 분포로 정하는 것이 원칙이다. 에피폴라 오차는 자유도 1이므로 95% 문턱은 d<sup>2</sup> &lt; 3.84σ²이고, 코너 검출 잡음 σ가 1 px이면 약 2 px이다. ORB-SLAM의 초기화가 F에 3.841, 호모그래피에 5.991을 쓰는 것이 바로 이 값이다(피라미드 레벨에 따라 σ²을 조정). 문턱이 너무 빠듯하면 진짜 인라이어도 버리고, 너무 느슨하면 오답이 섞인다.</p>
+  <h3>변형들</h3>
+  <ul>
+    <li><b>PROSAC</b>: 매칭 점수(해밍 거리)가 좋은 대응부터 먼저 뽑아 빨리 좋은 표본을 찾는다.</li>
+    <li><b>LO-RANSAC</b>: 좋은 모델을 찾을 때마다 그 인라이어로 모델을 다시 다듬는 지역 최적화를 끼워 넣는다.</li>
+    <li><b>MLESAC, MAGSAC</b>: 인라이어 수 대신 오차의 우도(4강)로 모델을 평가해 문턱에 덜 민감하다.</li>
+  </ul>
+
+  <h2>10. 호모그래피와 퇴화</h2>
+  <h3>평면 장면</h3>
+  <p>모든 점이 한 평면 위에 있으면(벽, 바닥, 책상) 두 이미지 사이의 대응은 6강 9절에서 본 호모그래피 하나로 설명된다. 평면의 법선이 n, 카메라 1에서 평면까지의 거리가 d면</p>
+<pre><code>u2 ∝ H u1,     H = K (R + t nᵀ / d) K⁻¹</code></pre>
+  <p>이때 문제가 생긴다. 평면 위의 점들만으로는 F가 하나로 정해지지 않음. 8점 알고리즘의 행렬 A가 랭크 부족이 되어 무수히 많은 F가 모든 점을 만족시킨다. 이런 구성을 <b>퇴화</b>(degenerate)라 한다. 실내의 텅 빈 복도나 바닥만 보이는 장면에서 F 기반 초기화가 실패하는 이유다. 반면 H는 평면 장면에서 잘 구해지고, 분해하면 (R, t/d, n) 후보가 최대 8개 나온다(Faugeras 또는 Zhang의 분해).</p>
+  <h3>순수 회전</h3>
+  <p>카메라가 제자리에서 돌기만 하면 t = 0이라 E = [t]×R = 0이 된다. 에피폴라 기하가 아예 정의되지 않음(실험실의 회전만 버튼). 이때는 장면이 평면이든 아니든 모든 대응이 H = KRK⁻¹ 하나로 설명된다(d가 무한대인 평면과 같음). 회전은 H에서 구할 수 있지만, 기준선이 없으니 삼각측량으로 깊이를 얻을 수 없다. 단안 SLAM 초기화 때 "카메라를 옆으로 움직이세요"라고 안내하는 이유가 이것이다.</p>
+  <h3>ORB-SLAM의 모델 선택</h3>
+  <p>ORB-SLAM은 초기화에서 H와 F를 두 스레드로 동시에 RANSAC으로 구한 뒤, 각 모델의 점수(카이제곱 문턱을 넘지 않는 점들의 오차 여유를 합한 값) S<sub>H</sub>, S<sub>F</sub>를 비교한다.</p>
+<pre><code>R_H = S_H / (S_H + S_F)
+R_H &gt; 0.45 (ORB-SLAM3는 0.50)이면 호모그래피로, 아니면 기본 행렬로 초기화</code></pre>
+  <p>평면이나 작은 시차의 장면에서는 H가, 일반적인 3D 장면에서는 F가 선택된다. 어느 쪽이든 복원 후 삼각측량한 점의 수와 시차가 충분해야 초기화를 받아들이고, 아니면 다음 프레임을 기다린다(11강).</p>
+
+  <h2>11. 에피폴라 제약의 다른 쓰임</h2>
+  <ul>
+    <li><b>매칭 탐색을 1차원으로</b>: 상대 pose를 알면 x1의 짝은 l2 위에만 있으므로, 이미지 전체가 아니라 선을 따라서만 찾으면 된다. ORB-SLAM의 로컬 매핑은 새 키프레임과 이웃 키프레임 사이에서 아직 짝이 없는 특징점들을 에피폴라 선 근처에서만 찾아 새 맵 포인트를 만든다(<code>SearchForTriangulation</code>).</li>
+    <li><b>스테레오 정류</b>: 두 카메라 이미지를 가상으로 돌려 에피폴라 선이 모두 수평이 되게 하면(실험실의 옆으로만 상태), 짝은 같은 행에서만 찾으면 되고 깊이는 시차 하나로 계산된다(6강 10절). OpenCV <code>stereoRectify</code>.</li>
+    <li><b>깊이 필터</b>: SVO와 REMODE는 픽셀 하나의 깊이를 여러 프레임에 걸쳐 에피폴라 선을 따라 탐색하며 가우시안(4강)으로 갱신한다.</li>
+    <li><b>이상치 검사</b>: 트래킹 중에도 매칭이 에피폴라 제약을 크게 어기면 의심한다.</li>
+  </ul>
+
+  <h2>12. 손으로 풀어보는 예제</h2>
+  <h3>옆으로만 움직인 스테레오</h3>
+  <p>카메라 2가 카메라 1의 오른쪽 b만큼에 회전 없이 있다. 카메라 1 좌표에서 C2 = (b, 0, 0)이므로 P<sub>2</sub> = P<sub>1</sub> − (b, 0, 0), 즉 R = I, t = (−b, 0, 0)이다.</p>
+<pre><code>[t]× = [  0    −t3   t2 ]   [ 0   0   0 ]
+       [  t3    0   −t1 ] = [ 0   0   b ]
+       [ −t2   t1    0  ]   [ 0  −b   0 ]
+
+E = [t]× I.   x1 = (x, y, 1),  x2 = (x', y', 1)
+E x1 = (0, b, −b y)
+x2ᵀ E x1 = b y' − b y = 0      →     y' = y</code></pre>
+  <p>짝은 같은 행(같은 y)에 있다. 에피폴라 선이 모두 수평이고, 에피폴은 E의 영공간 t ∝ (1, 0, 0), 즉 무한히 먼 점이다. 실험실의 옆으로만 버튼에서 본 그대로이고, 스테레오 매칭이 한 행 안에서만 짝을 찾는 근거다.</p>
+  <h3>일반적인 경우의 검산</h3>
+  <p>R = I, t = (−0.5, 0, −0.1)(오른쪽으로 0.5 m, 앞으로 0.1 m 이동)이라 하자. 정규화 좌표 x1 = (0.2, 0.1, 1)인 점이 깊이 4 m에 있다면</p>
+<pre><code>P1 = 4 · (0.2, 0.1, 1) = (0.8, 0.4, 4)
+P2 = P1 + t = (0.3, 0.4, 3.9)       →  x2 = (0.0769, 0.1026, 1)
+
+[t]× = [  0    0.1   0  ]
+       [ −0.1  0    0.5 ]
+       [  0   −0.5   0  ]
+
+E x1 = (0.1·0.1,  −0.1·0.2 + 0.5,  −0.5·0.1) = (0.01, 0.48, −0.05)
+x2ᵀ E x1 = 0.0769·0.01 + 0.1026·0.48 − 0.05 = 0.00077 + 0.04925 − 0.05 ≈ 0.0000</code></pre>
+  <p>에피폴라 제약이 (반올림 오차 안에서) 성립한다. 깊이 4 m를 8 m로 바꿔도 x2는 같은 선 위의 다른 점이 되고 식은 여전히 0이다. 에피폴은 t의 정규화 좌표 (−0.5/−0.1, 0) = (5, 0), 픽셀로는 f = 450, cx = 320에서 u = 2570으로 화면 훨씬 오른쪽 밖이다. 앞으로 조금, 옆으로 많이 움직였기 때문이다.</p>
+
+  <h2>13. 코드로 확인하기</h2>
+  <h3>1) 8점 알고리즘과 E 분해</h3>
+  <p>3~8 m 앞의 무작위 3D 점 100개를 두 카메라로 찍고(0.5 px 잡음), 6절과 7절을 그대로 구현한다. 9강의 선형 삼각측량을 미리 빌려 와 치랄리티 검사에 썼다.</p>
+<pre><code>import numpy as np
+rng = np.random.default_rng(8)
+
+K = np.array([[450.0, 0, 320], [0, 450.0, 240], [0, 0, 1]])
+def hat(v): return np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
+def expSO3(w):
+    th = np.linalg.norm(w); A = hat(w / th)
+    return np.eye(3) + np.sin(th) * A + (1 - np.cos(th)) * A @ A
+
+# 참값: 카메라 2는 카메라 1 기준으로 오른쪽 0.5 m, 앞 0.1 m 이동, 약 8도 회전
+R_true = expSO3(np.array([0.02, -0.14, 0.03]))
+t_true = np.array([-0.5, 0.02, -0.1])            # P2 = R P1 + t  (카메라 1 좌표 -&gt; 카메라 2 좌표)
+P1 = np.c_[rng.uniform(-2, 2, 100), rng.uniform(-1.5, 1.5, 100), rng.uniform(3, 8, 100)]
+P2 = P1 @ R_true.T + t_true
+def proj(P): u = P @ K.T; return u[:, :2] / u[:, 2:]
+u1 = proj(P1) + rng.normal(0, 0.5, (100, 2))
+u2 = proj(P2) + rng.normal(0, 0.5, (100, 2))
+
+def normalize(p):
+    m = p.mean(0); s = np.sqrt(2) / np.linalg.norm(p - m, axis=1).mean()
+    T = np.array([[s, 0, -s * m[0]], [0, s, -s * m[1]], [0, 0, 1]])
+    return np.c_[p, np.ones(len(p))] @ T.T, T
+
+def eight_point(a, b, norm=True):
+    """기본 행렬 F (b^T F a = 0). norm이면 하틀리 정규화"""
+    if norm: A1, T1 = normalize(a); A2, T2 = normalize(b)
+    else: A1, A2, T1, T2 = np.c_[a, np.ones(len(a))], np.c_[b, np.ones(len(b))], np.eye(3), np.eye(3)
+    M = np.stack([np.kron(y, x) for x, y in zip(A1, A2)])        # 행 = (u2 u1, u2 v1, u2, v2 u1, ...)
+    F = np.linalg.svd(M)[2][-1].reshape(3, 3)
+    U, S, Vt = np.linalg.svd(F); F = U @ np.diag([S[0], S[1], 0]) @ Vt   # 랭크 2로 강제
+    F = T2.T @ F @ T1
+    return F / np.linalg.norm(F)
+
+def epi_dist(F, a, b):
+    """점 b와 에피폴라 선 F a 사이의 거리 (픽셀), 양쪽 평균"""
+    A, B = np.c_[a, np.ones(len(a))], np.c_[b, np.ones(len(b))]
+    l2, l1 = A @ F.T, B @ F
+    d2 = np.abs((B * l2).sum(1)) / np.hypot(l2[:, 0], l2[:, 1])
+    d1 = np.abs((A * l1).sum(1)) / np.hypot(l1[:, 0], l1[:, 1])
+    return (d1 + d2) / 2
+
+F_true = np.linalg.inv(K).T @ hat(t_true) @ R_true @ np.linalg.inv(K)
+F_true /= np.linalg.norm(F_true)
+
+if __name__ == "__main__":
+    print(f"참 F로 본 에피폴라 거리 평균 {epi_dist(F_true, u1, u2).mean():.3f} px  (잡음 0.5 px)")
+    for norm in (False, True):
+        for n in (8, 100):
+            F = eight_point(u1[:n], u2[:n], norm)
+            print(f"8점 알고리즘 {'정규화' if norm else '정규화 없음'}, 점 {n:3d}개: 전체 점의 에피폴라 거리 평균 {epi_dist(F, u1, u2).mean():7.3f} px")
+
+    # 필수 행렬과 분해
+    F = eight_point(u1, u2)
+    E = K.T @ F @ K
+    U, S, Vt = np.linalg.svd(E)
+    print("\nE = K^T F K 의 특이값 (정규화 전):", np.round(S / S[0], 4), " &lt;- 이상적이면 (1, 1, 0)")
+    if np.linalg.det(U) &lt; 0: U = -U
+    if np.linalg.det(Vt) &lt; 0: Vt = -Vt
+    W = np.array([[0, -1, 0], [1, 0, 0], [0, 0, 1]])
+    cands = [(U @ W @ Vt, U[:, 2]), (U @ W @ Vt, -U[:, 2]), (U @ W.T @ Vt, U[:, 2]), (U @ W.T @ Vt, -U[:, 2])]
+
+    def triangulate(R, t, x1, x2):
+        """정규화 좌표 x1, x2 (동차)에서 카메라 1 좌표의 3D 점 (선형 삼각측량, 9강)"""
+        P1m = np.c_[np.eye(3), np.zeros(3)]; P2m = np.c_[R, t]
+        out = []
+        for a, b in zip(x1, x2):
+            A = np.stack([a[0] * P1m[2] - P1m[0], a[1] * P1m[2] - P1m[1], b[0] * P2m[2] - P2m[0], b[1] * P2m[2] - P2m[1]])
+            X = np.linalg.svd(A)[2][-1]; out.append(X[:3] / X[3])
+        return np.array(out)
+
+    x1 = np.c_[u1, np.ones(100)] @ np.linalg.inv(K).T
+    x2 = np.c_[u2, np.ones(100)] @ np.linalg.inv(K).T
+    print("\n네 가지 (R, t) 후보: 두 카메라 앞(깊이 &gt; 0)에 있는 점의 수")
+    counts = []
+    for k, (R, t) in enumerate(cands):
+        X = triangulate(R, t, x1, x2)
+        counts.append(((X[:, 2] &gt; 0) &amp; ((X @ R.T + t)[:, 2] &gt; 0)).sum())
+        print(f"  후보 {k + 1}: {counts[-1]:3d}개")
+    best = cands[int(np.argmax(counts))]
+    R, t = best
+    ang = np.degrees(np.arccos(np.clip((np.trace(R.T @ R_true) - 1) / 2, -1, 1)))
+    print(f"\n선택한 후보: 회전 오차 {ang:.3f}도, 이동 방향 오차 {np.degrees(np.arccos(t @ t_true / np.linalg.norm(t_true))):.3f}도")
+    print("추정 t (단위 벡터) =", np.round(t, 3), "  참 t / |t| =", np.round(t_true / np.linalg.norm(t_true), 3))</code></pre>
+<pre><code>참 F로 본 에피폴라 거리 평균 0.567 px  (잡음 0.5 px)
+8점 알고리즘 정규화 없음, 점   8개: 전체 점의 에피폴라 거리 평균  14.093 px
+8점 알고리즘 정규화 없음, 점 100개: 전체 점의 에피폴라 거리 평균   1.153 px
+8점 알고리즘 정규화, 점   8개: 전체 점의 에피폴라 거리 평균   1.956 px
+8점 알고리즘 정규화, 점 100개: 전체 점의 에피폴라 거리 평균   0.554 px
+
+E = K^T F K 의 특이값 (정규화 전): [1.     0.9887 0.    ]  &lt;- 이상적이면 (1, 1, 0)
+
+네 가지 (R, t) 후보: 두 카메라 앞(깊이 &gt; 0)에 있는 점의 수
+  후보 1:   0개
+  후보 2: 100개
+  후보 3:   0개
+  후보 4:   0개
+
+선택한 후보: 회전 오차 0.286도, 이동 방향 오차 1.699도
+추정 t (단위 벡터) = [-0.985  0.039 -0.167]   참 t / |t| = [-0.98   0.039 -0.196]</code></pre>
+  <ul>
+    <li>참 F로 재도 에피폴라 거리가 0.57 px인 것은 잡음 때문이다. 이것이 도달할 수 있는 하한이고, 정규화한 8점 알고리즘에 100점을 쓰면 0.554 px로 사실상 하한에 닿는다(점들에 맞춘 값이라 참값보다 조금 작을 수도 있음).</li>
+    <li>정규화 없이 8점만 쓰면 14 px로 쓸 수 없는 수준이다. 하틀리 정규화가 왜 필수인지 보여 줌.</li>
+    <li>E = KᵀFK의 특이값이 (1, 0.989, 0)으로 이상적인 (1, 1, 0)에 가깝다. 두 값의 차이가 클수록 K가 틀렸거나 잡음이 크다는 신호다.</li>
+    <li>네 후보 중 하나만 모든 점을 두 카메라 앞에 둔다. 회전 오차 0.3°, 이동 방향 오차 1.7°로 복원됐고, t는 크기 1인 방향으로만 나온다(5절).</li>
+  </ul>
+  <h3>2) RANSAC</h3>
+  <p>100개 중 35개를 무작위 위치로 바꿔 이상치를 만들고, 샘프슨 거리 1 px 문턱의 적응형 RANSAC으로 F를 구한다.</p>
+<pre><code>import numpy as np
+from l08a import K, u1, u2, eight_point, epi_dist, F_true
+rng = np.random.default_rng(80)
+
+# 100개 중 35개를 잘못된 매칭으로 바꿈
+v2 = u2.copy()
+bad = rng.choice(100, 35, replace=False)
+v2[bad] = np.c_[rng.uniform(0, 640, 35), rng.uniform(0, 480, 35)]
+is_in = np.ones(100, bool); is_in[bad] = False
+
+F_all = eight_point(u1, v2)
+print(f"이상치 35% 섞인 채 8점 알고리즘(최소제곱): 인라이어의 에피폴라 거리 평균 {epi_dist(F_all, u1[is_in], u2[is_in]).mean():.1f} px")
+
+def sampson(F, a, b):
+    """샘프슨 거리: 에피폴라 오차의 1차 근사 (픽셀 제곱)"""
+    A, B = np.c_[a, np.ones(len(a))], np.c_[b, np.ones(len(b))]
+    Fa, Ftb = A @ F.T, B @ F
+    num = (B * Fa).sum(1) ** 2
+    return num / (Fa[:, 0] ** 2 + Fa[:, 1] ** 2 + Ftb[:, 0] ** 2 + Ftb[:, 1] ** 2)
+
+def ransac_F(a, b, thr=1.0, p=0.99, max_it=2000):
+    best, n_it, it = None, max_it, 0
+    while it &lt; n_it:
+        idx = rng.choice(len(a), 8, replace=False)
+        F = eight_point(a[idx], b[idx])
+        inl = sampson(F, a, b) &lt; thr ** 2
+        if best is None or inl.sum() &gt; best.sum():
+            best = inl
+            w = inl.mean()                                   # 지금까지의 인라이어 비율로 필요한 반복 횟수 갱신
+            den = np.log1p(-w ** 8)
+            n_it = max_it if den == 0 else min(max_it, int(np.ceil(np.log(1 - p) / den)))
+        it += 1
+    return eight_point(a[best], b[best]), best, it
+
+F, inl, iters = ransac_F(u1, v2)
+print(f"RANSAC: 반복 {iters}회, 인라이어 {inl.sum()}개 판정")
+print(f"  진짜 인라이어 65개 중 맞게 고른 수 {(inl &amp; is_in).sum()},  이상치를 인라이어로 잘못 고른 수 {(inl &amp; ~is_in).sum()}")
+print(f"  최종 F로 본 인라이어 에피폴라 거리 평균 {epi_dist(F, u1[is_in], u2[is_in]).mean():.3f} px")
+
+print("\n필요한 반복 횟수 N = log(1 - p) / log(1 - w^s),  p = 0.99")
+for w in (0.9, 0.7, 0.5, 0.3):
+    row = "  ".join(f"s={s}: {int(np.ceil(np.log(0.01) / np.log(1 - w ** s))):6d}" for s in (5, 7, 8))
+    print(f"  인라이어 비율 {w:.0%}  {row}")</code></pre>
+<pre><code>이상치 35% 섞인 채 8점 알고리즘(최소제곱): 인라이어의 에피폴라 거리 평균 22.3 px
+RANSAC: 반복 548회, 인라이어 55개 판정
+  진짜 인라이어 65개 중 맞게 고른 수 55,  이상치를 인라이어로 잘못 고른 수 0
+  최종 F로 본 인라이어 에피폴라 거리 평균 0.696 px
+
+필요한 반복 횟수 N = log(1 - p) / log(1 - w^s),  p = 0.99
+  인라이어 비율 90%  s=5:      6  s=7:      8  s=8:      9
+  인라이어 비율 70%  s=5:     26  s=7:     54  s=8:     78
+  인라이어 비율 50%  s=5:    146  s=7:    588  s=8:   1177
+  인라이어 비율 30%  s=5:   1893  s=7:  21055  s=8:  70188</code></pre>
+  <ul>
+    <li>이상치가 섞인 채 최소제곱으로 풀면 22 px로 망가지지만, RANSAC은 이상치를 하나도 받아들이지 않고 0.7 px까지 회복한다.</li>
+    <li>진짜 인라이어 65개 중 10개를 놓쳤다. 문턱 1 px이 잡음(양쪽 0.5 px)에 비해 빠듯해서다. 놓친 점은 손해가 크지 않음. 나중에 pose를 알고 나서 에피폴라 선 근처를 다시 찾으면 되기 때문이다(11절).</li>
+    <li>반복 횟수 표에서 인라이어 30%일 때 8점은 7만 번, 5점은 1900번이다. 이상치가 많은 상황일수록 최소 표본 크기가 결정적이다.</li>
+  </ul>
+  <h3>C++ (OpenCV): 5점 알고리즘과 pose 복원</h3>
+<pre><code>#include &lt;opencv2/calib3d.hpp&gt;
+
+// p1, p2: 7강에서 매칭한 픽셀 좌표 (std::vector&lt;cv::Point2f&gt;)
+cv::Mat mask;
+// 5점 알고리즘 + RANSAC. 문턱 1 px, 신뢰도 0.999
+cv::Mat E = cv::findEssentialMat(p1, p2, K, cv::RANSAC, 0.999, 1.0, mask);
+
+// 네 후보 분해 + 치랄리티 검사까지 한 번에. t는 크기 1
+cv::Mat R, t;
+int nGood = cv::recoverPose(E, p1, p2, K, R, t, mask);
+std::cout &lt;&lt; "앞쪽 점 " &lt;&lt; nGood &lt;&lt; "개\nR = " &lt;&lt; R &lt;&lt; "\nt = " &lt;&lt; t.t() &lt;&lt; "\n";
+// 주의: recoverPose의 R, t는 이 강의와 같은 규약 P2 = R P1 + t (카메라 1 → 카메라 2)
+
+// 기본 행렬이 필요하면 (픽셀 공간, 8점 + RANSAC)
+cv::Mat F = cv::findFundamentalMat(p1, p2, cv::FM_RANSAC, 1.0, 0.99, mask);
+// 평면 장면 대비용 호모그래피
+cv::Mat H = cv::findHomography(p1, p2, cv::RANSAC, 2.0, mask);</code></pre>
+
+  <h2>14. 디버깅 체크리스트</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>증상</th><th>의심할 것</th></tr></thead>
+    <tbody>
+      <tr><td>F의 에피폴라 거리가 수십 픽셀</td><td>하틀리 정규화 누락, 이상치 미제거, 랭크 2 강제 누락</td></tr>
+      <tr><td>복원한 R, t가 매번 크게 다름</td><td>기준선이 너무 짧음, 순수 회전, 평면 장면에서 F 사용</td></tr>
+      <tr><td>R은 맞는데 t 방향이 반대</td><td>치랄리티 검사 누락, 또는 T<sub>21</sub>과 T<sub>12</sub> 규약 혼동</td></tr>
+      <tr><td>복원한 이동 크기가 실제와 다름</td><td>정상. 단안 2D-2D는 방향만 줌(5절)</td></tr>
+      <tr><td>E의 두 특이값이 크게 다름</td><td>K가 틀림, 왜곡 미보정, 픽셀 좌표를 정규화 좌표로 착각</td></tr>
+      <tr><td>RANSAC이 끝나지 않거나 인라이어가 적음</td><td>문턱이 너무 빠듯함, 매칭 품질 불량, 인라이어 비율 과대평가</td></tr>
+      <tr><td>실행마다 결과가 다름</td><td>RANSAC 난수. 최종 인라이어로 재추정했는지, 시드 고정</td></tr>
+      <tr><td>에피폴라 선이 화면 밖으로만 지나감</td><td>u1, u2 순서를 바꿔 F 대신 Fᵀ를 씀</td></tr>
+    </tbody>
+  </table></div>
+  <p>가장 흔한 실수는 마지막 줄이다. u<sub>2</sub>ᵀFu<sub>1</sub> = 0과 u<sub>1</sub>ᵀFu<sub>2</sub> = 0은 서로 전치 관계이고, 라이브러리마다 어느 쪽이 "첫 번째 이미지"인지가 다르다. OpenCV의 <code>findFundamentalMat(p1, p2)</code>는 p2ᵀFp1 = 0이다. 확인은 간단함. 알려진 대응 몇 개로 u<sub>2</sub>ᵀFu<sub>1</sub>을 계산해 0에 가까운지 보자.</p>
+
+  <h2>15. 핵심 정리</h2>
+  <ol class="sum">
+    <li>x1의 짝은 이미지 2의 에피폴라 선 위에 있음. 모든 에피폴라 선은 에피폴을 지남</li>
+    <li>필수 행렬 E = [t]×R, 제약 x2ᵀ E x1 = 0 (정규화 좌표, P2 = R P1 + t)</li>
+    <li>기본 행렬 F = K⁻ᵀEK⁻¹, 제약 u2ᵀFu1 = 0, 에피폴라 선 l2 = Fu1, 에피폴은 F의 영공간</li>
+    <li>E: 랭크 2, 특이값 (σ, σ, 0), 자유도 5. F: 랭크 2, 자유도 7</li>
+    <li>에피폴라 기하는 이동의 방향만 줌. 단안의 스케일은 정할 수 없음</li>
+    <li>8점 알고리즘: Af = 0을 SVD로 풀고 랭크 2로 강제. 하틀리 정규화는 필수</li>
+    <li>E = U diag(1,1,0) Vᵀ에서 R ∈ {UWVᵀ, UWᵀVᵀ}, t = ±u3. 치랄리티 검사로 하나를 고름</li>
+    <li>5점 알고리즘은 최소 표본이 작아 RANSAC에 유리하고 평면에도 강함</li>
+    <li>RANSAC 반복 N = log(1−p)/log(1−wˢ). 오차는 샘프슨 거리, 문턱은 카이제곱(3.84σ²)</li>
+    <li>평면 장면은 F가 퇴화하고 H로 설명됨. 순수 회전은 E = 0이고 H = KRK⁻¹</li>
+    <li>ORB-SLAM은 H와 F를 함께 구해 점수 비율로 고르고, 시차가 충분할 때만 초기화</li>
+  </ol>
+
+  <h2>16. 더 읽을거리</h2>
+  <ul>
+    <li>『Visual SLAM 14강』 7장 시각 오도메트리 1의 2D-2D 절: 에피폴라 제약 유도, 8점 알고리즘, 호모그래피를 이 강의와 같은 표기로 다룸.</li>
+    <li>Hartley, Zisserman, 『Multiple View Geometry』 9장 에피폴라 기하와 기본 행렬, 11장 F 계산: 이 강의 전체의 표준 참고서.</li>
+    <li>Hartley, 「In Defense of the Eight-Point Algorithm」(1997): 6절 정규화의 원 논문. 정규화 하나로 결과가 얼마나 달라지는지 실험이 인상적임.</li>
+    <li>Nistér, 「An Efficient Solution to the Five-Point Relative Pose Problem」(2004): 5점 알고리즘.</li>
+    <li>Fischler, Bolles, 「Random Sample Consensus」(1981): RANSAC 원 논문. 9강의 P3P도 이 논문에서 다룬다.</li>
+    <li>Mur-Artal 외, ORB-SLAM 논문의 초기화 절과 <code>Initializer.cc</code>(ORB-SLAM3는 <code>TwoViewReconstruction.cc</code>): 10절의 모델 선택 구현.</li>
+  </ul>
+  <p><b>다음 강 예고</b>: 두 카메라의 상대 pose를 얻었으니, 이제 대응점의 3D 위치를 계산할 수 있다(삼각측량). 9강은 삼각측량의 선형 해와 그 정확도, 그렇게 만든 3D 점과 새 이미지 사이에서 카메라 pose를 구하는 PnP(DLT, P3P, EPnP, 비선형 최적화), 그리고 RANSAC과의 결합을 다룬다. 7절에서 미리 빌려 쓴 삼각측량 함수의 정체가 거기서 밝혀짐.</p>
+
+  <h2>연습문제</h2>
+  <p>답을 아래 칸에 적어 두자. 적은 답은 이 브라우저에 저장되고, <b>답안 전체 복사</b>를 누르면 모든 답을 한 번에 복사할 수 있음. 해설은 9강이 열릴 때 이 페이지에 함께 추가됨. 1~4번은 필수, 5번은 도전 문제다.</p>
+  <div class="ex"><h4>문제 1 · 계산</h4><p>카메라 2가 카메라 1보다 0.4 m 아래에 회전 없이 있다(optical frame에서 y가 아래). (1) R, t를 적고 E = [t]×R을 계산하자. (2) 정규화 좌표 x1 = (0.1, 0.2, 1)의 에피폴라 선을 구하고 어떤 모양인지 말하자. (3) x2 = (0.1, 0.05, 1)과 x2 = (0.15, 0.05, 1) 중 짝이 될 수 있는 것은? 짝이라면 그 점의 깊이는? (4) 에피폴은 어디인가?</p><label for="a1">내 답</label><textarea id="a1"></textarea></div>
+  <div class="ex"><h4>문제 2 · 개념</h4><p>(1) E의 자유도가 5, F의 자유도가 7인 이유를 각각 설명하자. (2) 8점 알고리즘으로 구한 F를 랭크 2로 강제하지 않고 쓰면 에피폴라 선들에 어떤 일이 생기는가? (3) E = [t]×R에서 t를 3배로 바꾸면 에피폴라 제약과 복원 결과는 어떻게 되는가?</p><label for="a2">내 답</label><textarea id="a2"></textarea></div>
+  <div class="ex"><h4>문제 3 · 계산</h4><p>(1) 인라이어 비율 60%, 신뢰도 p = 0.99일 때 8점 RANSAC과 5점 RANSAC에 필요한 반복 횟수를 구하자. (2) 인라이어 비율 50%에서 8점 RANSAC을 300번만 돌리면 적어도 한 번 깨끗한 표본을 뽑을 확률은 얼마인가? (3) 코너 잡음 σ = 0.8 px일 때 샘프슨 거리의 95% 문턱은 몇 픽셀인가?</p><label for="a3">내 답</label><textarea id="a3"></textarea></div>
+  <div class="ex"><h4>문제 4 · 함정</h4><p>단안 카메라를 든 사람이 SLAM을 켜고 제자리에서 몸만 좌우로 돌리며 초기화를 기다렸는데 초기화가 되지 않았다. 또 다른 사람은 바닥 타일만 보이게 카메라를 아래로 향하고 앞으로 걸었는데, F 기반 초기화가 엉뚱한 결과를 냈다. 각각의 원인을 이 강의의 용어로 설명하고, 어떻게 해결하는지(시스템 쪽과 사용자 쪽 모두) 적자.</p><label for="a4">내 답</label><textarea id="a4"></textarea></div>
+  <div class="ex"><h4>문제 5 · 도전</h4><p>(1) [t]×의 특이값이 (|t|, |t|, 0)임을 보이고, 이로부터 E = [t]×R의 특이값 두 개가 같음을 설명하자. (2) E = U diag(1,1,0) Vᵀ일 때 R = UWVᵀ, t = u3이 실제로 [t]×R = E(부호까지)를 만족함을 보이자. 힌트: [u3]× = U Z Uᵀ (Z = [0 −1 0; 1 0 0; 0 0 0])를 쓰고, ZW = diag(1, 1, 0)인지 확인하자. (3) 네 후보가 같은 E를 주는데도 치랄리티 검사로 하나만 남는 이유를 기하학적으로 설명하자.</p><label for="a5">내 답</label><textarea id="a5"></textarea></div>
+  <div class="bar"><button class="btn pri" id="copyAns" type="button">답안 전체 복사</button><label class="done"><input type="checkbox" id="doneChk"> 이 강의 완료로 표시</label><span class="flash" id="ansMsg"></span></div>
+
+  <nav class="pn" id="pn" aria-label="이전 다음 강의"></nav>
+</article>
+<aside class="toc" id="toc" aria-label="목차"></aside>
+</div>
+
+<footer class="band foot"><div class="in"><span>Visual SLAM 강의노트 · 진도와 답안은 이 브라우저에만 저장됨.</span><a href="../index.html">홈으로</a></div></footer>
+
+<script src="../assets/app.js"></script>
+<script src="../assets/lesson-08.js"></script>
+<script>{ window.SLAM.lessonPage(8); }</script>
+</body>
+</html>
