@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>7강 특징점과 매칭 · Visual SLAM 강의노트</title>
+<meta name="claude:search" content="Visual SLAM 강의노트 7강. 이미지 그래디언트와 코너, 해리스와 Shi-Tomasi, FAST 검출기, 이미지 피라미드, 밝기 중심 방향, BRIEF와 ORB 디스크립터, 해밍 거리 매칭, 비율 검사와 양방향 검사, KLT 광류, ORB-SLAM의 특징점 분포를 다루는 한국어 강의 페이지. 이진 디스크립터 매칭 실험실, 손 계산 예제, numpy로 짠 FAST와 ORB 코드, 연습문제가 있음.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;700&family=Noto+Sans+KR:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-root="../">
+<header class="top"><div class="top-in">
+  <a class="logo" href="../index.html"><i></i>Visual SLAM 강의노트</a>
+  <nav class="menu" aria-label="주 메뉴"><a href="../index.html">홈</a><a href="../index.html#curriculum">커리큘럼</a><a href="../index.html#how">공부 방법</a><a href="lesson-06.html">6강</a><a href="lesson-07.html" aria-current="page">7강</a></nav>
+</div></header>
+
+<div class="doc">
+<article>
+  <p class="crumb"><a href="../index.html#curriculum">커리큘럼</a> › 파트 2 · 카메라 기하 › 7강</p>
+  <h1>특징점과 매칭</h1>
+  <p class="lede">6강에서 3D 점이 어느 픽셀에 찍히는지 알게 됐다. 이제 반대 방향의 질문이 남음. 두 장의 이미지에서 "같은 3D 점이 찍힌 픽셀"을 어떻게 찾을까? 이 강의는 다시 찾기 쉬운 점(특징점)을 고르는 해리스와 FAST, 크기와 회전이 바뀌어도 같은 점을 알아보게 하는 피라미드와 방향 추정, 점 주변을 256비트로 요약하는 BRIEF와 ORB 디스크립터, 그리고 해밍 거리로 매칭한 뒤 잘못된 매칭을 걸러내는 방법을 다룬다. 마지막으로 매칭 대신 점을 따라가는 KLT 광류와 ORB-SLAM의 특징점 전략을 정리함. 8강부터 10강까지의 기하는 모두 이 강의가 만든 점 대응을 입력으로 받는다.</p>
+
+  <div class="goal">
+    <div><b>이 강의를 마치면</b><ul>
+      <li>좋은 특징점의 조건을 반복성과 변별력으로 설명함</li>
+      <li>구조 행렬 M의 고윳값으로 평탄, 엣지, 코너를 구분함</li>
+      <li>FAST 판정과 비최대 억제를 손으로 해 봄</li>
+      <li>피라미드와 밝기 중심으로 스케일, 회전 불변성을 얻는 원리를 설명함</li>
+      <li>BRIEF와 ORB 디스크립터를 만들고 해밍 거리를 계산함</li>
+      <li>비율 검사, 양방향 검사, 거리 문턱의 역할과 한계를 비교함</li>
+      <li>KLT 광류를 5강의 가우스-뉴턴으로 유도함</li>
+      <li>ORB-SLAM이 특징점을 고르게 뽑고 좁은 범위에서 찾는 이유를 설명함</li>
+    </ul></div>
+    <div><b>준비물</b><p>6강의 투영과 정규화 좌표, 5강의 가우스-뉴턴과 정규방정식, 2×2 행렬의 고윳값. 이진수와 XOR.</p><b>예상 시간</b><p>읽기 2시간 30분, 예제와 코드 1시간 30분, 연습문제 1시간</p></div>
+  </div>
+
+  <div class="lab">
+    <div class="fig" role="img" aria-label="두 이미지의 특징점 사이를 디스크립터 해밍 거리로 매칭하고 정답과 오답을 색으로 구분한 그림"><svg id="svg7"></svg></div>
+    <div class="panel">
+      <div class="res"><b>채택된 매칭</b><span class="big" id="res7"></span></div>
+      <div class="ctl"><label for="noise7">디스크립터 잡음(비트 반전) <output id="noise7o"></output></label><input type="range" id="noise7" min="0" max="0.35" step="0.01" value="0.12"></div>
+      <div class="ctl"><label for="rep7">반복 무늬 정도 <output id="rep7o"></output></label><input type="range" id="rep7" min="0" max="1" step="0.05" value="0.3"></div>
+      <div class="ctl"><label for="ratio7">비율 검사 문턱 <output id="ratio7o"></output></label><input type="range" id="ratio7" min="0.5" max="1" step="0.05" value="1"></div>
+      <div class="ctl"><label for="maxd7">최대 해밍 거리 <output id="maxd7o"></output></label><input type="range" id="maxd7" min="16" max="128" step="4" value="128"></div>
+      <div class="bar" style="margin-top:0"><button class="btn" id="cross7" type="button" aria-pressed="false">양방향 검사</button><button class="btn" id="clean7" type="button">검사 모두 켜기</button><button class="btn" id="hard7" type="button">반복 무늬</button><button class="btn" id="reset7" type="button">처음으로</button></div>
+    </div>
+  </div>
+  <div class="mats" id="mats7"></div>
+  <p class="cap">실험실: 두 이미지 모두에 찍힌 점 40개(검은 원)와 한 장에만 있는 점 18개씩(회색 네모)이 있다. 점마다 256비트 디스크립터가 있고, 같은 점이라도 두 사진에서 일부 비트가 다르게 나온다(디스크립터 잡음). 이미지 A의 모든 점을 B에서 해밍 거리가 가장 가까운 점과 이었고, 초록은 정답, 빨강은 오답이다. 처음 상태처럼 검사를 하나도 하지 않으면 한 장에만 있는 점들까지 억지로 짝을 찾아 오답이 많다. <b>비율 검사</b>(9절)를 0.8로 내리고 <b>양방향 검사</b>를 켜 보자. <b>반복 무늬</b> 버튼은 네 점씩 비슷한 생김새를 공유하게 만든다(창문이 줄지어 있는 건물처럼). 이때는 비율 검사가 정답까지 버리고, 양방향 검사로도 오답이 남는 것을 확인할 수 있음.</p>
+
+  <h2>1. 왜 특징점인가</h2>
+  <h3>대응점 문제</h3>
+  <p>카메라가 움직이며 두 장을 찍었다면, 8강의 에피폴라 기하와 9강의 삼각측량은 "이미지 1의 이 픽셀과 이미지 2의 저 픽셀은 같은 3D 점"이라는 대응을 입력으로 받는다. 그 대응을 찾는 일이 이번 강의다. 640 × 480 이미지에는 30만 개의 픽셀이 있는데, 모든 픽셀의 짝을 찾는 것은 너무 비싸고 대부분 불가능하다. 흰 벽의 한 픽셀은 옆 픽셀과 똑같아 보여서 다른 사진에서 어느 것이 짝인지 알 수 없기 때문이다. 그래서 다시 찾기 쉬운 소수의 점(수백~수천 개)만 골라 쓰는 것이 특징점 방식이다.</p>
+
+  <h3>좋은 특징점의 조건</h3>
+  <ul>
+    <li><b>반복성</b>(repeatability): 시점, 거리, 조명이 조금 바뀌어도 같은 물리적 점이 다시 검출된다.</li>
+    <li><b>변별력</b>(distinctiveness): 주변 모양이 독특해서 다른 점과 헷갈리지 않는다.</li>
+    <li><b>효율</b>: 실시간(한 장에 수 ms)으로 검출하고 비교할 수 있다.</li>
+    <li><b>지역성</b>: 작은 영역만 보므로 가림(occlusion)이나 배경 변화에 덜 흔들린다.</li>
+  </ul>
+  <p>특징점 하나는 두 부분으로 이루어짐. 이미지의 어디에 있는가(키포인트: 위치, 크기, 방향)와 주변이 어떻게 생겼는가(디스크립터: 숫자 벡터)다. 검출기가 키포인트를 고르고, 기술자가 디스크립터를 만들고, 매칭이 두 장의 디스크립터를 비교한다. 이 강의의 2~5절이 검출, 6~7절이 기술, 8~9절이 매칭이다.</p>
+  <div class="note"><b>특징점법과 직접법:</b> 특징점을 쓰지 않고 픽셀 밝기 자체를 비교해 pose를 구하는 방식도 있다(직접법, DSO와 LSD-SLAM). 특징이 적은 벽이나 흐린 이미지에서도 동작하고 밀도 높은 지도를 얻지만, 조명 변화와 큰 움직임에 약하고 카메라의 광도 보정이 중요하다. 특징점법(ORB-SLAM)은 넓은 기준선과 루프 클로저에 강하다. 이 강의는 특징점법을 중심으로 하고, 10절의 KLT가 두 방식의 중간쯤에 있음.</div>
+
+  <h2>2. 이미지 그래디언트와 코너</h2>
+  <h3>작은 창을 움직여 보기</h3>
+  <p>어떤 점이 다시 찾기 쉬운지 판단하는 고전적인 생각은 이렇다. 점 주변에 작은 창(예: 7 × 7)을 놓고 창을 조금 움직였을 때 안의 밝기가 얼마나 바뀌는지 본다.</p>
+  <ul>
+    <li><b>평탄한 곳</b>: 어느 방향으로 움직여도 거의 그대로다. 다시 찾을 수 없음.</li>
+    <li><b>엣지</b>: 엣지를 가로지르면 크게 바뀌지만 엣지를 따라 움직이면 그대로다. 한 방향의 위치만 알 수 있음(조리개 문제, aperture problem).</li>
+    <li><b>코너</b>: 어느 방향으로 움직여도 크게 바뀐다. 위치가 두 방향 모두 정해짐.</li>
+  </ul>
+
+  <h3>구조 행렬</h3>
+  <p>창을 (Δx, Δy)만큼 움직였을 때의 밝기 차이 제곱합을 1차 테일러 전개하면</p>
+<pre><code>E(Δx, Δy) = Σ_창 [ I(x + Δx, y + Δy) − I(x, y) ]²
+          ≈ Σ_창 [ Ix Δx + Iy Δy ]²
+          = [Δx Δy] M [Δx Δy]ᵀ,        M = Σ_창 [ Ix²    IxIy ]
+                                              [ IxIy   Iy²  ]</code></pre>
+  <p>I<sub>x</sub>, I<sub>y</sub>는 이미지 그래디언트(옆 픽셀과의 밝기 차이)다. M은 2×2 대칭 행렬이고 <b>구조 행렬</b>(structure tensor)이라 부름. 5강의 정규방정식에서 본 JᵀJ와 같은 꼴이다. 실제로 10절에서 KLT 광류를 유도하면 정확히 이 행렬이 헤시안으로 나온다. M의 두 고윳값 λ1 ≥ λ2가 창을 각 방향으로 움직일 때의 민감도이므로</p>
+  <div class="scroll"><table>
+    <thead><tr><th>고윳값</th><th>의미</th><th>종류</th></tr></thead>
+    <tbody>
+      <tr><td>λ1 ≈ λ2 ≈ 0</td><td>어느 방향도 둔감</td><td>평탄</td></tr>
+      <tr><td>λ1 ≫ λ2 ≈ 0</td><td>한 방향만 민감</td><td>엣지</td></tr>
+      <tr><td>λ1 ≈ λ2, 둘 다 큼</td><td>모든 방향이 민감</td><td>코너</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>해리스와 Shi-Tomasi</h3>
+  <p>고윳값을 직접 구하지 않고 점수 하나로 판단하는 방법이 해리스(Harris) 코너다.</p>
+<pre><code>Harris:      R = det(M) − k · trace(M)² = λ1 λ2 − k (λ1 + λ2)²,     k ≈ 0.04~0.06
+Shi-Tomasi:  R = min(λ1, λ2)            ("Good Features to Track")</code></pre>
+  <p>R이 크면 코너, 음수면 엣지, 0 근처면 평탄이다. Shi-Tomasi는 작은 고윳값이 크기만 하면 코너로 보는 더 직관적인 기준이고, OpenCV의 <code>goodFeaturesToTrack</code>이 이것이다. 10절의 KLT와 함께 VINS-Mono의 프론트엔드가 이 조합을 쓴다.</p>
+
+  <h2>3. FAST 검출기</h2>
+  <h3>원 위의 16 픽셀</h3>
+  <p>해리스는 그래디언트 곱을 창 전체에 더해야 해서 모든 픽셀에서 계산하기에는 조금 비싸다. FAST(Features from Accelerated Segment Test)는 훨씬 단순한 질문으로 코너를 고른다. 후보 픽셀 p의 밝기를 I<sub>p</sub>라 하고, p를 중심으로 반지름 3인 원 위의 16 픽셀을 본다.</p>
+<pre><code>         16  1  2
+      15           3
+    14               4
+    13       p       5          원 위의 16 픽셀 (반지름 3)
+    12               6
+      11           7
+         10  9  8
+
+판정: 원 위에서 연속한 n개 픽셀이 모두
+      I &gt; I_p + t  (모두 훨씬 밝음)   또는   I &lt; I_p − t  (모두 훨씬 어두움)
+이면 p는 코너.  보통 n = 9 (FAST-9), t = 20 정도</code></pre>
+  <p>코너 꼭짓점에 있는 픽셀은 원의 일부가 밝은 물체 안, 나머지가 어두운 배경에 걸치므로 연속한 구간이 생긴다. 엣지 위의 픽셀은 원이 절반씩 나뉘므로 연속 구간이 8개라 n = 9를 넘지 못함. 그래서 n = 9가 엣지를 걸러내는 경계가 된다.</p>
+
+  <h3>빠르게 거르기와 비최대 억제</h3>
+  <ul>
+    <li><b>고속 테스트</b>: 1, 5, 9, 13번 네 픽셀만 먼저 본다. 연속 9개가 있으려면 이 넷 중 적어도 두 개가 같은 쪽(밝음 또는 어두움)이어야 하므로, 그렇지 않은 픽셀은 바로 버린다. 대부분의 픽셀이 여기서 탈락해서 FAST가 빠르다.</li>
+    <li><b>비최대 억제</b>(NMS): 진짜 코너 근처의 여러 픽셀이 한꺼번에 통과하므로, 이웃 중 점수가 가장 큰 것만 남긴다. 점수로는 해리스 R이나 "통과한 픽셀들의 밝기 차이 합"을 쓴다.</li>
+  </ul>
+  <p>FAST 자체는 코너의 "질"을 재지 않으므로, ORB는 FAST로 후보를 많이 뽑은 뒤 해리스 점수로 정렬해 상위 N개를 고른다. 13절 코드의 <code>detect</code> 함수가 이 순서를 그대로 따르고, 657개의 FAST 후보에서 193개가 남는 것을 볼 수 있음.</p>
+
+  <h2>4. 스케일: 이미지 피라미드</h2>
+  <p>FAST는 반지름 3 픽셀의 원만 보므로, 카메라가 물체에 다가가 물체가 두 배로 크게 찍히면 같은 코너라도 원 안의 모양이 달라져 검출되지 않을 수 있다. 해결책은 이미지를 여러 크기로 줄여 두고 각각에서 검출하는 <b>이미지 피라미드</b>다.</p>
+<pre><code>레벨 0: 원본 640 × 480
+레벨 1: 1/1.2 배 533 × 400
+레벨 2: 1/1.44 배 444 × 333
+  ⋮
+레벨 7: 1/1.2⁷ ≈ 1/3.6 배 179 × 134       (ORB-SLAM 기본값: 8 레벨, 배율 1.2)</code></pre>
+  <p>가까이서 크게 찍힌 코너는 위쪽 레벨(작은 이미지)에서, 멀리서 작게 찍힌 코너는 아래쪽 레벨에서 같은 크기로 보이게 된다. 각 특징점에는 검출된 레벨이 기록되고, 이 레벨은 나중에 쓸모가 많음. 높은 레벨에서 찍힌 점은 위치 불확실성이 1.2<sup>레벨</sup>배 크므로, ORB-SLAM은 최적화에서 그 점의 정보 행렬을 1/1.2<sup>2·레벨</sup>로 줄인다(4강의 가중 최소제곱). 또 3D 점이 몇 m 거리에서 어느 레벨로 보일지 예측해 매칭 후보를 줄이는 데도 쓴다.</p>
+
+  <h2>5. 방향: 밝기 중심</h2>
+  <p>카메라가 광축을 중심으로 돌면 같은 코너가 회전된 모습으로 찍힌다. 디스크립터가 이 회전에 흔들리지 않으려면 각 특징점의 "기준 방향"을 정하고, 그 방향으로 패치를 돌려 놓은 뒤 기술하면 된다. ORB는 패치의 <b>밝기 중심</b>(intensity centroid)으로 방향을 정함.</p>
+<pre><code>m_pq = Σ_패치 x^p y^q I(x, y)          (특징점 중심 기준 좌표, 반지름 15 원 안)
+중심 C = (m10 / m00,  m01 / m00)
+방향 θ = atan2(m01, m10)</code></pre>
+  <p>밝기가 한쪽으로 치우쳐 있으면 그쪽을 가리키는 벡터가 나오고, 이미지를 돌리면 이 벡터도 같이 돈다. 13절 코드에서 이미지를 30° 돌렸을 때 같은 점의 방향 차이 중앙값이 30.2°로 나오는 것을 확인하자. 방향 추정이 틀리는 경우도 있는데, 패치의 밝기가 고르게 퍼져 있어 중심이 특징점과 거의 겹치면 θ가 불안정하다. ORB-SLAM은 이런 방향 오차를 9절의 회전 일관성 검사로 걸러 낸다.</p>
+
+  <h2>6. 이진 디스크립터: BRIEF와 ORB</h2>
+  <h3>BRIEF</h3>
+  <p>디스크립터는 특징점 주변 패치를 숫자 벡터로 요약한 것이다. SIFT 같은 고전 디스크립터는 그래디언트 방향 히스토그램으로 128개의 실수를 만들지만, 계산과 비교가 비싸다. BRIEF(Binary Robust Independent Elementary Features)는 훨씬 단순함.</p>
+<pre><code>패치 안에서 미리 정한 픽셀 쌍 (a_k, b_k)를 256개 고름
+비트 k = 1  if  I(a_k) &lt; I(b_k)  else 0
+디스크립터 = 256비트 = 32바이트</code></pre>
+  <p>두 픽셀의 밝기를 비교한 결과만 저장하므로, 밝기가 전체적으로 밝아지거나 어두워져도(조명 변화) 비트는 그대로다. 잡음에 약하므로 비교하기 전에 이미지를 살짝 흐리게 한다(13절 코드의 5 × 5 평균 필터). 비교 쌍은 패치 중심 주변에 가우시안 분포로 무작위로 뽑는 것이 원래 방식이다.</p>
+
+  <h3>steered BRIEF와 rBRIEF</h3>
+  <p>BRIEF는 회전에 약하다. 패치가 돌아가면 같은 비교 쌍이 다른 픽셀을 가리키기 때문이다. ORB(Oriented FAST and Rotated BRIEF)는 5절의 방향 θ만큼 비교 쌍의 좌표를 돌려서 비교한다(steered BRIEF).</p>
+<pre><code>(a_k, b_k) → (R(θ) a_k, R(θ) b_k)</code></pre>
+  <p>13절 코드에서 30° 돌린 이미지를 매칭하면, 방향을 보정한 디스크립터는 76개 중 75개가 정답인 반면 보정하지 않은 BRIEF는 5개 중 1개만 맞는다. 그런데 ORB 논문은 쌍을 돌리기만 하면 비트들의 분산이 줄고 서로 상관이 생겨 변별력이 떨어진다는 것을 발견했음(코너 패치들은 대체로 비슷한 구조를 가지므로). 그래서 많은 학습 패치에서 "평균이 0.5에 가깝고(분산이 크고) 서로 상관이 적은" 256쌍을 탐욕적으로 골라 고정해 두었고, 이것이 rBRIEF다. OpenCV와 ORB-SLAM의 ORB는 이 학습된 쌍 표를 코드에 그대로 넣어 쓴다(<code>bit_pattern_31_</code>). 13절 코드는 무작위 쌍을 쓰므로 무관한 두 점의 거리 평균이 이상적인 128보다 작은 83으로 나오는데, 이것이 바로 rBRIEF가 해결하려던 현상이다.</p>
+
+  <h2>7. 다른 특징들</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>특징</th><th>검출</th><th>디스크립터</th><th>특징</th></tr></thead>
+    <tbody>
+      <tr><td>SIFT (2004)</td><td>DoG 스케일 공간 극값</td><td>128차원 실수, 그래디언트 히스토그램</td><td>정확하고 강건하지만 느림. 특허 만료(2020)로 OpenCV 기본 포함</td></tr>
+      <tr><td>SURF (2006)</td><td>헤시안 행렬식, 적분 영상</td><td>64차원 실수</td><td>SIFT보다 빠름. 특허 문제로 잘 안 씀</td></tr>
+      <tr><td>ORB (2011)</td><td>FAST + 해리스 + 피라미드</td><td>256비트 이진</td><td>매우 빠름. ORB-SLAM의 선택</td></tr>
+      <tr><td>AKAZE (2013)</td><td>비선형 스케일 공간</td><td>이진 M-LDB</td><td>ORB보다 정확, 조금 느림</td></tr>
+      <tr><td>SuperPoint (2018)</td><td>CNN</td><td>256차원 실수, 학습</td><td>조명, 시점 변화에 강함. GPU 필요</td></tr>
+      <tr><td>SuperGlue, LightGlue</td><td>(매처)</td><td>그래프 신경망 매칭</td><td>디스크립터 대신 "매칭" 자체를 학습. 가장 강건</td></tr>
+    </tbody>
+  </table></div>
+  <p>최근에는 SuperPoint + LightGlue 같은 학습 기반 조합이 정확도에서 앞서지만, 실시간 SLAM에서 CPU만으로 수 ms 안에 처리해야 하면 여전히 ORB가 표준이다. 어느 것을 쓰든 "검출 → 기술 → 매칭 → 이상치 제거"라는 파이프라인 구조와 이 강의의 판단 기준(반복성, 변별력, 비율 검사)은 같다.</p>
+
+  <h2>8. 해밍 거리와 매칭</h2>
+  <h3>해밍 거리</h3>
+  <p>이진 디스크립터 두 개의 거리는 서로 다른 비트의 개수, 즉 <b>해밍 거리</b>로 잰다.</p>
+<pre><code>d(a, b) = popcount(a XOR b)        0 ~ 256</code></pre>
+  <p>XOR와 비트 세기(popcount)는 CPU 명령 하나로 처리되므로, 256비트 비교가 64비트 정수 네 번의 XOR와 popcount로 끝난다. 실수 128차원의 유클리드 거리보다 수십 배 빠름. 같은 점의 디스크립터는 보통 거리 20~50, 무관한 점은 이상적으로 128 근처(무작위 256비트 두 개의 평균 차이)에 표준편차 8 정도로 모인다. ORB-SLAM은 거리 50(TH_LOW) 또는 100(TH_HIGH)을 문턱으로 쓴다.</p>
+
+  <h3>최근접 탐색</h3>
+  <ul>
+    <li><b>전수 비교</b>(brute force): 모든 쌍의 거리를 계산. 1000 × 1000이면 100만 번이지만 popcount라 수 ms다. OpenCV <code>BFMatcher(NORM_HAMMING)</code>.</li>
+    <li><b>근사 탐색</b>: 수만 개 이상이면 FLANN의 LSH(지역 민감 해싱)로 후보를 줄인다.</li>
+    <li><b>어휘 트리</b>: 디스크립터를 미리 학습한 "시각 단어"로 묶어, 같은 단어끼리만 비교한다. 13강의 BoW(DBoW2)가 이것이고, ORB-SLAM이 초기화와 재위치 추정에서 쓴다.</li>
+    <li><b>투영 기반 탐색</b>: pose를 대충 안다면 3D 점을 투영한 위치 근처의 작은 창 안에서만 찾는다. SLAM에서 가장 흔한 방식이다(11절).</li>
+  </ul>
+
+  <h2>9. 잘못된 매칭 걸러내기</h2>
+  <p>최근접 매칭은 언제나 답을 하나 돌려준다. 짝이 없는 점(한 장에만 보이는 점)도 가장 덜 다른 점과 억지로 이어지므로, 걸러내지 않으면 오답이 많다. 13절 코드에서 아무 검사 없이 매칭하면 정밀도가 47%에 불과하다. 대표적인 검사를 비용이 싼 것부터 보자.</p>
+  <h3>거리 문턱</h3>
+  <p>최근접 거리 d1이 문턱보다 크면 버린다. 가장 단순하지만 문턱 하나로는 부족함. 반복 무늬처럼 진짜 짝이 아닌데 거리가 작은 경우를 거르지 못하고, 조명이 크게 바뀌어 정답 거리가 커진 경우는 정답까지 버린다.</p>
+  <h3>비율 검사</h3>
+  <p>로우(Lowe)가 SIFT 논문에서 제안한 검사다. 최근접 거리 d1과 두 번째 거리 d2를 비교한다.</p>
+<pre><code>채택  if  d1 &lt; r · d2,     r ≈ 0.7~0.8      (ORB-SLAM은 0.6~0.9를 상황별로)</code></pre>
+  <p>정답 매칭은 짝이 하나뿐이라 d1이 d2보다 확연히 작다. 오답은 "그나마 가장 덜 다른" 점이라 d1과 d2가 비슷하다. 그래서 비율이 1에 가까운 매칭은 모호하다고 보고 버린다. 실험실에서 비율 문턱을 0.8로 내리면 오답이 크게 줄어드는 것을 확인하자. 하지만 반복 무늬에서는 정답도 비슷한 이웃(같은 모양의 다른 창문)이 있어 d2가 작으므로 정답까지 버려진다. 비율 검사의 대가는 재현율(찾은 정답 수)이다.</p>
+  <h3>양방향 검사</h3>
+  <p>A의 점 i가 B에서 j를 최근접으로 골랐을 때, B의 j도 A에서 i를 최근접으로 고르는지 확인한다(cross check, mutual nearest neighbor). 한 장에만 있는 점의 억지 짝을 잘 걸러내지만, 반복 무늬처럼 두 점이 서로를 잘못 고르는 대칭적인 오답은 막지 못한다.</p>
+  <h3>기하 검증</h3>
+  <p>디스크립터만으로는 끝내 남는 오답이 있음. 결정적인 검사는 "매칭들이 하나의 카메라 움직임으로 설명되는가"다. 8강의 기본 행렬과 9강의 PnP를 RANSAC으로 추정하면, 그 움직임에 맞지 않는 매칭이 이상치로 드러난다. 이것이 Visual SLAM의 표준 마지막 단계다.</p>
+  <h3>회전 일관성 검사</h3>
+  <p>ORB-SLAM은 그 사이에 값싼 검사를 하나 더 둔다. 두 장 사이에서 카메라가 돌았다면 정답 매칭들의 방향 차이(θ<sub>2</sub> − θ<sub>1</sub>)는 대부분 비슷해야 한다. 그래서 방향 차이를 30칸 히스토그램으로 모아 가장 많은 세 칸에 속하지 않는 매칭을 버린다(<code>ORBmatcher</code>의 <code>rotHist</code>). 단순하지만 효과가 커서 15강의 코드 리딩에서 다시 보게 됨.</p>
+
+  <h2>10. 매칭 대신 추적: KLT 광류</h2>
+  <h3>밝기 불변 가정</h3>
+  <p>연속한 두 프레임(30 Hz면 33 ms 간격)에서는 점이 몇 픽셀만 움직인다. 이때는 디스크립터를 만들어 비교하는 대신, 이전 위치 주변에서 같은 밝기 패턴을 찾아 따라가면 된다. 이것이 <b>광류</b>(optical flow) 추적이다. 핵심 가정은 점이 움직여도 밝기는 그대로라는 것(밝기 불변)이다.</p>
+<pre><code>I₂(x + d) = I₁(x)          d = (dx, dy): 찾을 이동량</code></pre>
+  <h3>가우스-뉴턴으로 풀기</h3>
+  <p>작은 창 W 안의 모든 픽셀에서 이 식의 잔차 제곱합을 최소화하는 d를 찾는 것은 5강의 비선형 최소제곱 그대로다.</p>
+<pre><code>e(x) = I₂(x + d) − I₁(x),     J = ∂e/∂d = ∇I₂(x + d) = [Ix, Iy]
+
+정규방정식:  ( Σ_W [Ix² IxIy; IxIy Iy²] ) Δd = − Σ_W [Ix; Iy] e
+             └──────── 2절의 구조 행렬 M ────────┘</code></pre>
+  <p>헤시안이 정확히 2절의 구조 행렬이다. 이 사실이 많은 것을 설명함. M이 특이한 곳(평탄한 곳, 엣지)에서는 d를 정할 수 없으니 추적도 실패하고, 그래서 Shi-Tomasi(min λ가 큰 점)가 "추적하기 좋은 특징"이 된다. 이것이 Lucas-Kanade 방법이고, 선형 근사가 맞도록 피라미드의 위쪽 레벨(작은 이미지)에서 큰 움직임을 먼저 구하고 아래로 내려오며 정밀하게 다듬는 것을 피라미드 KLT라 한다(OpenCV <code>calcOpticalFlowPyrLK</code>).</p>
+  <div class="scroll"><table>
+    <thead><tr><th></th><th>디스크립터 매칭</th><th>KLT 광류</th></tr></thead>
+    <tbody>
+      <tr><td>속도</td><td>검출 + 기술 + 비교</td><td>이전 점에서 바로 추적, 매우 빠름</td></tr>
+      <tr><td>큰 움직임, 넓은 기준선</td><td>강함</td><td>약함(피라미드로 어느 정도 보완)</td></tr>
+      <tr><td>오래전 장면과 다시 대응(루프)</td><td>가능</td><td>불가능</td></tr>
+      <tr><td>위치 정밀도</td><td>검출 격자에 묶임(서브픽셀 보정 필요)</td><td>서브픽셀</td></tr>
+      <tr><td>대표 시스템</td><td>ORB-SLAM</td><td>VINS-Mono, OpenVINS(선택)</td></tr>
+    </tbody>
+  </table></div>
+
+  <h2>11. ORB-SLAM의 특징점 전략</h2>
+  <ul>
+    <li><b>고르게 뽑기</b>: 특징점이 이미지 한쪽(무늬가 많은 곳)에 몰리면 pose 추정이 나빠짐. 같은 방향의 점만 있으면 그 방향의 회전과 이동이 구분되지 않기 때문이다(9강). ORB-SLAM은 레벨마다 이미지를 격자(30 px)로 나눠 FAST를 돌리고, 사분 트리(quadtree)로 영역을 나누며 칸마다 해리스 점수가 가장 큰 점 하나씩만 남겨 목표 개수(보통 1000~2000개)를 고르게 맞춘다(<code>ORBextractor::DistributeOctTree</code>).</li>
+    <li><b>적응형 FAST 문턱</b>: 격자 칸에서 기본 문턱(20)으로 점이 안 나오면 낮은 문턱(7)으로 다시 시도한다. 어두운 곳이나 대비가 낮은 영역에서도 점을 확보하기 위함이다.</li>
+    <li><b>투영 기반 매칭</b>: 트래킹 중에는 이전 프레임의 3D 점을 등속 모델로 예측한 pose로 투영하고, 그 위치 근처 반경(레벨에 비례) 안의 특징점과만 디스크립터를 비교한다. 후보가 몇 개뿐이라 빠르고 오답도 적다(11강).</li>
+    <li><b>대표 디스크립터</b>: 지도의 3D 점(맵 포인트)은 여러 키프레임에서 관측되므로, 그 디스크립터들의 해밍 거리 중앙값이 가장 작은 것 하나를 대표로 저장해 매칭에 쓴다.</li>
+  </ul>
+
+  <h2>12. 손으로 풀어보는 예제</h2>
+  <h3>FAST 판정</h3>
+  <p>중심 밝기 I<sub>p</sub> = 100, 문턱 t = 20이다. 원 위 16 픽셀(1번부터 시계 방향)의 밝기가 다음과 같다.</p>
+<pre><code>번호  1   2   3   4   5   6   7   8   9   10  11  12  13  14  15  16
+밝기 130 135 128 140 125 122 131 126 129  95  85  70 100 110  90 105
+
+밝음 기준 &gt; 120:  1~9번이 모두 120 초과  → 연속 9개
+어두움 기준 &lt; 80: 12번(70) 하나뿐
+
+고속 테스트 (1, 5, 9, 13번): 130, 125, 129, 100  → 세 개가 밝음, 통과
+결과: FAST-9 코너</code></pre>
+  <p>밝은 영역이 원의 절반 남짓(9/16)을 덮고 있으니, 밝은 물체의 꼭짓점이 원 안쪽으로 들어온 모양이다. 만약 9번이 115였다면 밝은 연속 구간이 8개로 끊겨 코너가 아니다. 이런 경계 사례가 많아서 문턱 t를 조금만 바꿔도 검출 수가 크게 달라짐.</p>
+  <h3>해밍 거리와 비율 검사</h3>
+<pre><code>a = 1011 0010
+b = 1001 1011
+a XOR b = 0010 1001   → 1이 3개, 해밍 거리 3
+
+점 i의 후보: d1 = 30, d2 = 34  → 30 / 34 = 0.88 &gt; 0.8  → 모호하니 버림
+점 k의 후보: d1 = 30, d2 = 60  → 30 / 60 = 0.50 &lt; 0.8  → 채택</code></pre>
+  <p>두 점 모두 최근접 거리는 30으로 같지만, 점 k는 두 번째 후보가 훨씬 멀어서 정답일 가능성이 높다. 거리 문턱만으로는 둘을 구분할 수 없고, 비율 검사는 "다른 후보와 비교했을 때 얼마나 확실한가"를 본다는 점이 다르다.</p>
+
+  <h2>13. 코드로 확인하기</h2>
+  <h3>1) FAST, 해리스, 방향</h3>
+  <p>사각형, 원, 삼각형을 겹친 합성 이미지에 잔무늬를 입히고, FAST-9 → 해리스 정렬 → 비최대 억제로 특징점을 뽑는다. 이미지를 돌렸을 때 같은 자리에 다시 검출되는 비율(반복성)과 방향 추정이 회전을 따라가는지 확인함.</p>
+<pre><code>import numpy as np
+
+def make_image(seed=7, H=240, W=320):
+    """사각형, 원, 삼각형을 겹쳐 그린 합성 이미지 (0~255)"""
+    rng = np.random.default_rng(seed)
+    img = np.full((H, W), 90.0)
+    yy, xx = np.mgrid[0:H, 0:W]
+    for _ in range(45):
+        kind, c = rng.integers(3), rng.uniform(20, 235)
+        cx, cy, s = rng.uniform(0, W), rng.uniform(0, H), rng.uniform(8, 30)
+        if kind == 0:
+            m = (abs(xx - cx) &lt; s) &amp; (abs(yy - cy) &lt; s * rng.uniform(0.4, 1.2))
+        elif kind == 1:
+            m = (xx - cx) ** 2 + (yy - cy) ** 2 &lt; s * s
+        else:
+            m = (yy - cy &lt; s) &amp; (yy - cy &gt; -s) &amp; (abs(xx - cx) &lt; (yy - cy + s) * 0.6)
+        img[m] = c
+    # 실제 사진처럼 표면에 잔무늬(흐린 잡음)를 더함. 평평한 영역만 있으면 디스크립터가 변별력을 잃음
+    tex = rng.normal(0, 1, (H, W))
+    k = np.exp(-np.arange(-4, 5) ** 2 / 4.0); k /= k.sum()
+    tex = np.apply_along_axis(lambda r: np.convolve(r, k, "same"), 1, tex)
+    tex = np.apply_along_axis(lambda c: np.convolve(c, k, "same"), 0, tex)
+    return img + 40 * tex
+
+def warp(img, ang_deg, scale=1.0, shift=(0.0, 0.0), noise=2.0, seed=1):
+    """이미지 중심 기준 회전, 확대, 이동 (쌍선형 보간) + 잡음. 정답 변환 행렬도 돌려줌"""
+    H, W = img.shape
+    a = np.radians(ang_deg)
+    A = scale * np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
+    c = np.array([W / 2, H / 2])
+    t = c + np.array(shift) - A @ c                     # 새 좌표 = A·옛 좌표 + t
+    yy, xx = np.mgrid[0:H, 0:W].astype(float)
+    Ai = np.linalg.inv(A)
+    src = (np.stack([xx.ravel(), yy.ravel()], 0) - t[:, None])
+    sx, sy = Ai @ src
+    x0, y0 = np.floor(sx).astype(int), np.floor(sy).astype(int)
+    fx, fy = sx - x0, sy - y0
+    ok = (x0 &gt;= 0) &amp; (y0 &gt;= 0) &amp; (x0 &lt; W - 1) &amp; (y0 &lt; H - 1)
+    x0, y0 = np.clip(x0, 0, W - 2), np.clip(y0, 0, H - 2)
+    v = (img[y0, x0] * (1 - fx) * (1 - fy) + img[y0, x0 + 1] * fx * (1 - fy)
+         + img[y0 + 1, x0] * (1 - fx) * fy + img[y0 + 1, x0 + 1] * fx * fy)
+    v[~ok] = 90.0
+    out = v.reshape(H, W) + np.random.default_rng(seed).normal(0, noise, (H, W))
+    return out, A, t
+
+# 반지름 3 원 위의 16 픽셀 (FAST)
+CIRCLE = [(0, -3), (1, -3), (2, -2), (3, -1), (3, 0), (3, 1), (2, 2), (1, 3),
+          (0, 3), (-1, 3), (-2, 2), (-3, 1), (-3, 0), (-3, -1), (-2, -2), (-1, -3)]
+
+def fast(img, thr=20, n=9, border=16):
+    """FAST-9: 원 위 16 픽셀 중 연속 n개가 모두 중심보다 thr 이상 밝거나 어두우면 코너"""
+    H, W = img.shape
+    ring = np.stack([img[border + dy:H - border + dy, border + dx:W - border + dx] for dx, dy in CIRCLE])
+    c = img[border:H - border, border:W - border]
+    corner = np.zeros(c.shape, bool)
+    for s in (ring &gt; c + thr, ring &lt; c - thr):
+        ext = np.concatenate([s, s[:n - 1]])             # 원은 이어져 있으니 앞부분을 뒤에 붙임
+        run = np.zeros(c.shape, int); best = np.zeros(c.shape, int)
+        for k in range(len(ext)):
+            run = np.where(ext[k], run + 1, 0); best = np.maximum(best, run)
+        corner |= best &gt;= n
+    ys, xs = np.nonzero(corner)
+    return np.stack([xs + border, ys + border], 1)
+
+def harris(img, pts, r=3, k=0.04):
+    """해리스 점수: 그래디언트 구조 행렬 M의 det − k·trace²"""
+    gx = np.zeros_like(img); gy = np.zeros_like(img)
+    gx[:, 1:-1] = (img[:, 2:] - img[:, :-2]) / 2; gy[1:-1] = (img[2:] - img[:-2]) / 2
+    out = []
+    for x, y in pts:
+        wx, wy = gx[y - r:y + r + 1, x - r:x + r + 1], gy[y - r:y + r + 1, x - r:x + r + 1]
+        a, b, c = (wx * wx).sum(), (wx * wy).sum(), (wy * wy).sum()
+        out.append(a * c - b * b - k * (a + c) ** 2)
+    return np.array(out)
+
+def detect(img, nmax=300, thr=20):
+    """FAST 후보 -&gt; 해리스 점수로 정렬 -&gt; 5x5 비최대 억제 -&gt; 상위 nmax개"""
+    pts = fast(img, thr)
+    if len(pts) == 0: return pts
+    sc = harris(img, pts)
+    order = np.argsort(-sc)
+    taken = np.zeros(img.shape, bool); keep = []
+    for i in order:
+        x, y = pts[i]
+        if sc[i] &lt;= 0 or taken[y, x]: continue
+        keep.append(i); taken[max(y - 2, 0):y + 3, max(x - 2, 0):x + 3] = True
+        if len(keep) &gt;= nmax: break
+    return pts[keep]
+
+def orientation(img, pts, r=15):
+    """밝기 중심(intensity centroid) 방향: θ = atan2(m01, m10)"""
+    yy, xx = np.mgrid[-r:r + 1, -r:r + 1]
+    disk = xx ** 2 + yy ** 2 &lt;= r * r
+    out = []
+    for x, y in pts:
+        p = img[y - r:y + r + 1, x - r:x + r + 1] * disk
+        out.append(np.arctan2((yy * p).sum(), (xx * p).sum()))
+    return np.array(out)
+
+PAIRS = np.clip(np.random.default_rng(0).normal(0, 15 / 2.5, (256, 4)), -12, 12)   # BRIEF 비교 쌍
+
+def describe(img, pts, angles, steer=True):
+    """(steered) BRIEF: 패치 안 256쌍의 밝기 비교 결과를 비트로. steer면 쌍을 θ만큼 돌림"""
+    sm = img.copy()                                     # 잡음에 덜 민감하도록 5x5 평균 필터
+    k = np.ones(5) / 5
+    sm = np.apply_along_axis(lambda r: np.convolve(r, k, "same"), 1, sm)
+    sm = np.apply_along_axis(lambda c: np.convolve(c, k, "same"), 0, sm)
+    D = np.zeros((len(pts), 256), np.uint8)
+    for i, ((x, y), th) in enumerate(zip(pts, angles)):
+        c, s = (np.cos(th), np.sin(th)) if steer else (1.0, 0.0)
+        p = PAIRS
+        x1 = np.rint(x + c * p[:, 0] - s * p[:, 1]).astype(int); y1 = np.rint(y + s * p[:, 0] + c * p[:, 1]).astype(int)
+        x2 = np.rint(x + c * p[:, 2] - s * p[:, 3]).astype(int); y2 = np.rint(y + s * p[:, 2] + c * p[:, 3]).astype(int)
+        D[i] = sm[y1, x1] &lt; sm[y2, x2]
+    return D
+
+if __name__ == "__main__":
+    img = make_image()
+    cand = fast(img)
+    pts = detect(img)
+    print(f"FAST 후보 {len(cand)}개 -&gt; 해리스 점수 + 비최대 억제 후 {len(pts)}개")
+    # 반복성: 30도 회전한 이미지에서 같은 자리(2 px 이내)에 다시 검출되는 비율
+    for ang in [0, 30, 90]:
+        img2, A, t = warp(img, ang)
+        p2 = detect(img2)
+        proj = pts @ A.T + t
+        inside = (proj[:, 0] &gt; 20) &amp; (proj[:, 0] &lt; 300) &amp; (proj[:, 1] &gt; 20) &amp; (proj[:, 1] &lt; 220)
+        d = np.linalg.norm(proj[inside][:, None] - p2[None], axis=2).min(1)
+        print(f"회전 {ang:2d}도: 다시 검출된 비율(반복성) {np.mean(d &lt; 2.0) * 100:5.1f}%")
+    # 방향 추정: 회전한 이미지에서 같은 점의 방향 차이가 회전각과 같은가
+    img2, A, t = warp(img, 30)
+    p2 = np.rint(pts @ A.T + t).astype(int)
+    ok = (p2[:, 0] &gt; 20) &amp; (p2[:, 0] &lt; 300) &amp; (p2[:, 1] &gt; 20) &amp; (p2[:, 1] &lt; 220)
+    d_ang = np.degrees(orientation(img2, p2[ok]) - orientation(img, pts[ok]))
+    d_ang = (d_ang + 180) % 360 - 180
+    print(f"30도 회전 후 방향 차이: 중앙값 {np.median(d_ang):.1f}도, 25~75% 구간 {np.percentile(d_ang, 25):.1f} ~ {np.percentile(d_ang, 75):.1f}도")</code></pre>
+<pre><code>FAST 후보 657개 -&gt; 해리스 점수 + 비최대 억제 후 193개
+회전  0도: 다시 검출된 비율(반복성)  89.3%
+회전 30도: 다시 검출된 비율(반복성)  77.5%
+회전 90도: 다시 검출된 비율(반복성)  92.0%
+30도 회전 후 방향 차이: 중앙값 30.2도, 25~75% 구간 29.0 ~ 31.6도</code></pre>
+  <ul>
+    <li>회전 0°에서도 반복성이 100%가 아닌 것은 잡음 때문이다. 문턱 근처의 후보들이 잡음에 따라 들어왔다 나갔다 함.</li>
+    <li>90° 회전은 픽셀 격자가 그대로 맞물려 보간 손실이 없어 반복성이 높고, 30° 회전은 쌍선형 보간으로 이미지가 조금 흐려져 낮아진다. FAST의 원이 픽셀 격자 위에 정의돼 있어 완전히 회전 불변은 아니라는 것도 이유다.</li>
+    <li>방향 차이의 중앙값이 30.2°로 실제 회전과 맞는다. 25~75% 구간이 ±1.5° 안이니 대부분의 점에서 방향이 잘 추정된다.</li>
+  </ul>
+  <h3>2) ORB 디스크립터 매칭</h3>
+  <p>30° 회전, 1.1배 확대, 이동과 잡음을 준 두 번째 이미지와 매칭한다. 변환을 알고 있으므로 각 매칭이 정답인지(3 px 이내) 판정할 수 있음.</p>
+<pre><code>import numpy as np
+from l07a import make_image, warp, detect, orientation, describe
+
+def hamming(D1, D2):
+    """두 디스크립터 묶음 사이의 해밍 거리 행렬 (다른 비트 개수)"""
+    return (D1[:, None, :] != D2[None, :, :]).sum(2)
+
+def match(D1, D2, ratio=None, cross=False, maxd=256):
+    d = hamming(D1, D2)
+    nn = np.argsort(d, 1)
+    i = np.arange(len(D1)); j = nn[:, 0]
+    d1, d2 = d[i, j], d[i, nn[:, 1]]
+    keep = d1 &lt;= maxd
+    if ratio: keep &amp;= d1 &lt; ratio * d2                        # 로우(Lowe)의 비율 검사
+    if cross: keep &amp;= np.argmin(d, 0)[j] == i                # 양방향 검사: B에서 봐도 서로가 최근접
+    return i[keep], j[keep], d1[keep]
+
+img1 = make_image()
+img2, A, t = warp(img1, 30, scale=1.1, shift=(8, -5), noise=3.0)
+p1, p2 = detect(img1), detect(img2)
+D1 = describe(img1, p1, orientation(img1, p1))
+D2 = describe(img2, p2, orientation(img2, p2))
+print(f"검출: 이미지1 {len(p1)}개, 이미지2 {len(p2)}개 (30도 회전, 1.1배, 잡음 3)")
+
+def report(name, i, j):
+    err = np.linalg.norm(p1[i] @ A.T + t - p2[j], axis=1)
+    good = err &lt; 3.0
+    print(f"  {name:&lt;22} 매칭 {len(i):3d}개  정답 {good.sum():3d}  오답 {(~good).sum():3d}  정밀도 {good.mean() * 100:5.1f}%")
+    return good
+
+print("방향 보정한 ORB 디스크립터(steered BRIEF)")
+i0, j0, d0 = match(D1, D2)
+g0 = report("최근접만", i0, j0)
+report("비율 검사 0.8", *match(D1, D2, ratio=0.8)[:2])
+report("양방향 검사", *match(D1, D2, cross=True)[:2])
+i, j, d = match(D1, D2, ratio=0.8, cross=True)
+report("비율 0.8 + 양방향", i, j)
+print(f"  최근접 매칭의 해밍 거리 중앙값: 정답 {np.median(d0[g0]):.0f}, 오답 {np.median(d0[~g0]):.0f}  (256비트 중)")
+
+print("방향 보정 없는 BRIEF")
+E1 = describe(img1, p1, np.zeros(len(p1)), steer=False)
+E2 = describe(img2, p2, np.zeros(len(p2)), steer=False)
+report("비율 0.8 + 양방향", *match(E1, E2, ratio=0.8, cross=True)[:2])
+
+# 무관한 두 점의 해밍 거리 분포: 평균 128 근처의 이항분포
+rng = np.random.default_rng(3)
+d_rand = hamming(D1[rng.choice(len(D1), 40)], D2[rng.choice(len(D2), 40)]).ravel()
+print(f"무작위 쌍의 해밍 거리: 평균 {d_rand.mean():.0f}, 표준편차 {d_rand.std():.0f}, 최솟값 {d_rand.min()}")</code></pre>
+<pre><code>검출: 이미지1 193개, 이미지2 254개 (30도 회전, 1.1배, 잡음 3)
+방향 보정한 ORB 디스크립터(steered BRIEF)
+  최근접만                   매칭 193개  정답  90  오답 103  정밀도  46.6%
+  비율 검사 0.8              매칭  76개  정답  75  오답   1  정밀도  98.7%
+  양방향 검사                 매칭 107개  정답  86  오답  21  정밀도  80.4%
+  비율 0.8 + 양방향           매칭  76개  정답  75  오답   1  정밀도  98.7%
+  최근접 매칭의 해밍 거리 중앙값: 정답 26, 오답 42  (256비트 중)
+방향 보정 없는 BRIEF
+  비율 0.8 + 양방향           매칭   5개  정답   1  오답   4  정밀도  20.0%
+무작위 쌍의 해밍 거리: 평균 83, 표준편차 24, 최솟값 10</code></pre>
+  <ul>
+    <li>아무 검사 없는 최근접 매칭은 절반 넘게 오답이다. 이미지 1의 모든 점이 짝을 찾지만, 확대와 회전으로 이미지 2에 없거나 재검출되지 않은 점이 많기 때문이다.</li>
+    <li>비율 검사 하나로 정밀도가 99%로 올라간다. 양방향 검사는 80%로 덜 효과적이지만 재현율(정답 86개)을 더 지킨다. 이 예제에서는 비율 검사를 통과한 매칭이 모두 양방향 검사도 통과해서 둘을 합쳐도 결과가 같다.</li>
+    <li>방향 보정 없는 BRIEF는 30° 회전 앞에서 거의 무너진다. 6절의 steered BRIEF가 왜 필요한지 보여 주는 결과다.</li>
+    <li>무작위 쌍의 거리 평균이 83, 최솟값이 10이다. 이상적인 디스크립터라면 평균 128 근처에 몰려야 하는데, 비교 쌍을 무작위로 골라 비트들이 서로 상관되어 있기 때문이다. 정답의 거리(중앙값 26)와 무관한 쌍의 거리가 일부 겹치니 거리 문턱만으로는 부족하고 비율 검사가 필요하다는 것도 이 숫자가 말해 준다.</li>
+  </ul>
+  <h3>C++ (OpenCV): ORB 검출과 비율 검사 매칭</h3>
+<pre><code>#include &lt;opencv2/features2d.hpp&gt;
+
+// 1000개, 피라미드 배율 1.2, 8레벨 (ORB-SLAM 기본값과 같음)
+cv::Ptr&lt;cv::ORB&gt; orb = cv::ORB::create(1000, 1.2f, 8);
+std::vector&lt;cv::KeyPoint&gt; kp1, kp2;      // 위치, 크기(레벨), 방향 angle
+cv::Mat d1, d2;                          // N x 32 바이트 (256비트)
+orb-&gt;detectAndCompute(img1, cv::noArray(), kp1, d1);
+orb-&gt;detectAndCompute(img2, cv::noArray(), kp2, d2);
+
+// 해밍 거리 전수 비교, 후보 2개씩 받아 비율 검사
+cv::BFMatcher matcher(cv::NORM_HAMMING);
+std::vector&lt;std::vector&lt;cv::DMatch&gt;&gt; knn;
+matcher.knnMatch(d1, d2, knn, 2);
+std::vector&lt;cv::DMatch&gt; good;
+for (const auto&amp; m : knn)
+  if (m.size() == 2 &amp;&amp; m[0].distance &lt; 0.8f * m[1].distance &amp;&amp; m[0].distance &lt; 64)
+    good.push_back(m[0]);
+
+// 양방향 검사만 원하면: cv::BFMatcher(cv::NORM_HAMMING, true).match(d1, d2, matches);
+// 마지막 기하 검증은 8강: cv::findFundamentalMat(p1, p2, cv::FM_RANSAC, 1.0, 0.99, mask);</code></pre>
+  <p>OpenCV의 ORB는 사분 트리 분포를 쓰지 않아 특징점이 무늬 많은 곳에 몰릴 수 있다. 균일한 분포가 필요하면 ORB-SLAM의 <code>ORBextractor</code>를 떼어 쓰거나, 이미지를 격자로 나눠 칸마다 상위 점을 고르는 코드를 직접 붙이자.</p>
+
+  <h2>14. 디버깅 체크리스트</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>증상</th><th>의심할 것</th></tr></thead>
+    <tbody>
+      <tr><td>특징점이 너무 적음</td><td>FAST 문턱이 높음, 이미지 대비가 낮음, 모션 블러, 노출 과다</td></tr>
+      <tr><td>특징점이 한쪽에 몰림</td><td>균일 분포 처리 없음. 격자나 사분 트리로 분산</td></tr>
+      <tr><td>매칭은 많은데 pose가 틀림</td><td>이상치 미제거, 반복 무늬, 기하 검증 생략</td></tr>
+      <tr><td>회전하면 매칭이 급감</td><td>방향 보정 없는 BRIEF, 방향 계산 패치 반지름이 FAST 원과 안 맞음</td></tr>
+      <tr><td>다가가거나 멀어지면 매칭이 급감</td><td>피라미드 레벨 부족, 레벨 배율이 큼</td></tr>
+      <tr><td>매칭 위치가 1~2 px씩 어긋남</td><td>상위 레벨 좌표를 원본 좌표로 되돌리지 않음(배율 곱 누락)</td></tr>
+      <tr><td>KLT가 엣지 위에서 미끄러짐</td><td>조리개 문제. min λ가 작은 점 제거, 역방향 추적 검사</td></tr>
+      <tr><td>매칭이 너무 느림</td><td>전수 비교 대상이 큼. 투영 기반 창 탐색, BoW로 후보 축소</td></tr>
+    </tbody>
+  </table></div>
+  <p>KLT 쪽의 표준 검사도 하나 기억해 두자. 프레임 1에서 2로 추적한 점을 다시 2에서 1로 거꾸로 추적해서, 원래 위치에서 1 px 이상 벗어나면 버리는 순방향-역방향 검사(forward-backward check)다. 디스크립터 매칭의 양방향 검사와 같은 생각이다.</p>
+
+  <h2>15. 핵심 정리</h2>
+  <ol class="sum">
+    <li>특징점 = 키포인트(위치, 크기, 방향) + 디스크립터. 반복성과 변별력이 핵심</li>
+    <li>구조 행렬 M = Σ[Ix² IxIy; IxIy Iy²]의 고윳값으로 평탄, 엣지, 코너를 구분</li>
+    <li>해리스 R = det M − k·tr²M, Shi-Tomasi R = min λ</li>
+    <li>FAST: 원 위 16 픽셀 중 연속 9개가 모두 밝거나 어두우면 코너. 해리스로 정렬하고 비최대 억제</li>
+    <li>이미지 피라미드(배율 1.2, 8레벨)로 스케일 불변. 레벨은 정보 행렬 가중에도 쓰임</li>
+    <li>밝기 중심 θ = atan2(m01, m10)으로 방향을 정하고 BRIEF 쌍을 돌림(ORB)</li>
+    <li>BRIEF는 픽셀 쌍 256개의 밝기 비교. rBRIEF는 분산 크고 상관 적은 쌍을 학습해 고정</li>
+    <li>해밍 거리 = popcount(a XOR b). 정답은 20~50, 무관한 점은 128 근처</li>
+    <li>비율 검사 d1 &lt; 0.8 d2는 모호한 매칭을, 양방향 검사는 억지 짝을 거름. 반복 무늬에는 둘 다 약함</li>
+    <li>최종 검증은 기하(8강 F, 9강 PnP + RANSAC). ORB-SLAM은 회전 히스토그램 검사도 씀</li>
+    <li>KLT는 밝기 불변 + 가우스-뉴턴. 헤시안이 구조 행렬이라 코너만 추적 가능</li>
+    <li>특징점은 이미지 전체에 고르게, 매칭은 투영 위치 근처의 작은 창에서</li>
+  </ol>
+
+  <h2>16. 더 읽을거리</h2>
+  <ul>
+    <li>『Visual SLAM 14강』 7장 시각 오도메트리 1: ORB 특징 추출과 매칭을 OpenCV와 직접 구현 두 가지로 보여 줌. 8장은 광류와 직접법.</li>
+    <li>Rublee 외, 「ORB: an efficient alternative to SIFT or SURF」(ICCV 2011): steered BRIEF의 분산 문제와 rBRIEF 학습 과정이 6절의 근거.</li>
+    <li>Rosten, Drummond, 「Machine learning for high-speed corner detection」(2006): FAST 원 논문. 결정 트리로 테스트 순서를 학습한 부분이 흥미로움.</li>
+    <li>Shi, Tomasi, 「Good Features to Track」(1994)와 Baker, Matthews, 「Lucas-Kanade 20 Years On」(2004): 10절 KLT의 이론적 배경.</li>
+    <li>Lowe, 「Distinctive Image Features from Scale-Invariant Keypoints」(2004): SIFT와 비율 검사의 원 논문.</li>
+    <li>Mur-Artal 외, ORB-SLAM 논문과 <code>ORBextractor.cc</code>: 11절의 사분 트리 분포와 적응형 문턱 구현.</li>
+  </ul>
+  <p><b>다음 강 예고</b>: 두 장 사이의 점 대응을 얻었다. 8강에서는 이 대응만으로 두 카메라 사이의 움직임을 구한다. 한 장의 점이 다른 장의 한 직선 위에 있어야 한다는 에피폴라 제약, 그것을 담은 기본 행렬과 필수 행렬, 8점 알고리즘과 RANSAC으로 이상치를 걸러 내며 회전과 이동을 복원하는 과정까지 다룬다.</p>
+
+  <h2>연습문제</h2>
+  <p>답을 아래 칸에 적어 두자. 적은 답은 이 브라우저에 저장되고, <b>답안 전체 복사</b>를 누르면 모든 답을 한 번에 복사할 수 있음. 해설은 8강이 열릴 때 이 페이지에 함께 추가됨. 1~4번은 필수, 5번은 도전 문제다.</p>
+  <div class="ex"><h4>문제 1 · 계산</h4><p>I<sub>p</sub> = 80, t = 15, n = 9다. 원 위 16 픽셀이 (1번부터) 60, 58, 62, 70, 95, 98, 97, 99, 100, 96, 94, 92, 85, 64, 61, 59일 때 (1) 고속 테스트(1, 5, 9, 13번)를 통과하는가? (2) FAST-9 코너인가? 밝은 쪽과 어두운 쪽 연속 구간의 길이를 각각 적자. (3) 원 위의 1~4번과 14~16번이 어두운 영역이고 나머지가 밝다면 이 점은 이미지에서 어떤 모양의 어디쯤에 있다고 볼 수 있나?</p><label for="a1">내 답</label><textarea id="a1"></textarea></div>
+  <div class="ex"><h4>문제 2 · 계산</h4><p>세 위치에서 구조 행렬이 M<sub>A</sub> = [2 0; 0 1], M<sub>B</sub> = [400 0; 0 2], M<sub>C</sub> = [300 100; 100 300]로 나왔다. 각각의 고윳값, 해리스 점수(k = 0.05), Shi-Tomasi 점수를 구하고 평탄, 엣지, 코너 중 무엇인지 판단하자. M<sub>B</sub>인 곳에서 KLT로 추적하면 어떤 일이 생기는가?</p><label for="a2">내 답</label><textarea id="a2"></textarea></div>
+  <div class="ex"><h4>문제 3 · 개념</h4><p>(1) 비율 검사가 오답을 거르는 원리를 d1, d2의 분포로 설명하자. (2) 체커보드나 줄지은 창문처럼 반복 무늬가 많은 장면에서 비율 검사와 양방향 검사가 각각 어떻게 실패하는지 실험실로 확인하고 설명하자. (3) 그런 장면에서 매칭을 살리는 방법을 두 가지 이상 들어 보자.</p><label for="a3">내 답</label><textarea id="a3"></textarea></div>
+  <div class="ex"><h4>문제 4 · 함정</h4><p>동료가 "특징점 2000개를 뽑았는데 그중 1800개가 이미지 오른쪽 아래의 책장에 몰려 있다. 그래도 개수가 많으니 pose는 정확할 것"이라고 말했다. 이 판단이 위험한 이유를 기하적으로 설명하고, ORB-SLAM은 이 문제를 어떻게 피하는지 적자. 매칭 개수만 보고 품질을 판단할 때의 다른 함정도 하나 들어 보자.</p><label for="a4">내 답</label><textarea id="a4"></textarea></div>
+  <div class="ex"><h4>문제 5 · 도전</h4><p>(1) 밝기 불변 가정 I₂(x + d) = I₁(x)에서 출발해, 창 W 안의 잔차 제곱합을 d에 대해 가우스-뉴턴으로 풀 때의 정규방정식을 유도하고 헤시안이 구조 행렬과 같음을 보이자. (2) 이미지 전체의 밝기가 a배 되고 b만큼 더해지는(I₂ = aI₁ + b) 조명 변화가 있으면 이 방법이 어떻게 틀리는지, 그리고 BRIEF 비트는 왜 영향을 받지 않는지 설명하자(a &gt; 0). (3) 밝기 변화까지 견디게 하려면 잔차를 어떻게 바꾸면 되는지 제안하자.</p><label for="a5">내 답</label><textarea id="a5"></textarea></div>
+  <div class="bar"><button class="btn pri" id="copyAns" type="button">답안 전체 복사</button><label class="done"><input type="checkbox" id="doneChk"> 이 강의 완료로 표시</label><span class="flash" id="ansMsg"></span></div>
+
+  <nav class="pn" id="pn" aria-label="이전 다음 강의"></nav>
+</article>
+<aside class="toc" id="toc" aria-label="목차"></aside>
+</div>
+
+<footer class="band foot"><div class="in"><span>Visual SLAM 강의노트 · 진도와 답안은 이 브라우저에만 저장됨.</span><a href="../index.html">홈으로</a></div></footer>
+
+<script src="../assets/app.js"></script>
+<script src="../assets/lesson-07.js"></script>
+<script>{ window.SLAM.lessonPage(7); }</script>
+</body>
+</html>

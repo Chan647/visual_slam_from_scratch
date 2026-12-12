@@ -13,7 +13,7 @@
 <body data-root="../">
 <header class="top"><div class="top-in">
   <a class="logo" href="../index.html"><i></i>Visual SLAM 강의노트</a>
-  <nav class="menu" aria-label="주 메뉴"><a href="../index.html">홈</a><a href="../index.html#curriculum">커리큘럼</a><a href="../index.html#how">공부 방법</a><a href="lesson-05.html">5강</a><a href="lesson-06.html" aria-current="page">6강</a></nav>
+  <nav class="menu" aria-label="주 메뉴"><a href="../index.html">홈</a><a href="../index.html#curriculum">커리큘럼</a><a href="../index.html#how">공부 방법</a><a href="lesson-05.html">5강</a><a href="lesson-06.html" aria-current="page">6강</a><a href="lesson-07.html">7강</a></nav>
 </div></header>
 
 <div class="doc">
@@ -571,7 +571,7 @@ Eigen::Vector2d project(const Eigen::Vector3d&amp; Pc, double fx, double fy, dou
   <p><b>다음 강 예고</b>: 이제 3D 점이 어느 픽셀에 찍히는지 알게 됐다. 그런데 이미지에서 "같은 3D 점이 찍힌 픽셀"을 두 장 사이에서 어떻게 찾을까? 7강은 이미지에서 다시 찾기 쉬운 점(특징점)을 고르는 FAST, 그 주변을 숫자로 요약하는 ORB 디스크립터, 그리고 두 장 사이의 매칭과 잘못된 매칭(이상치)을 다룬다.</p>
 
   <h2>연습문제</h2>
-  <p>답을 아래 칸에 적어 두자. 적은 답은 이 브라우저에 저장되고, <b>답안 전체 복사</b>를 누르면 모든 답을 한 번에 복사할 수 있음. 해설은 7강이 열릴 때 이 페이지에 함께 추가됨. 1~4번은 필수, 5번은 도전 문제다.</p>
+  <p>답을 아래 칸에 적어 두자. 적은 답은 이 브라우저에 저장되고, <b>답안 전체 복사</b>를 누르면 모든 답을 한 번에 복사할 수 있음. 해설은 이 절 아래에 접어 두었으니, 먼저 풀어 본 뒤 펼쳐 보자. 1~4번은 필수, 5번은 도전 문제다.</p>
   <div class="ex"><h4>문제 1 · 계산</h4><p>fx = fy = 500, cx = 320, cy = 240이고 왜곡이 없는 카메라가 있다. (1) 카메라 좌표의 점 (0.4, 0.2, 2.5) m의 픽셀 좌표를 구하자. (2) 같은 방향으로 거리를 두 배로 한 점 (0.8, 0.4, 5.0)의 픽셀은? (3) 픽셀 (420, 190)에 찍힌 점의 깊이가 3 m라면 카메라 좌표의 3D 위치는? (4) 이 카메라의 가로 시야각은?</p><label for="a1">내 답</label><textarea id="a1"></textarea></div>
   <div class="ex"><h4>문제 2 · 개념</h4><p>로봇 base_link(x 앞, y 왼쪽, z 위)에 카메라가 앞을 보도록 달려 있고, 둘의 원점은 같다고 하자. optical frame에서 (0, 0, 2), 즉 카메라 정면 2 m에 있는 점은 base_link에서 어디인가? optical frame에서 (0.5, −0.3, 2)인 점은? 이 회전을 빠뜨리고 optical 좌표를 그대로 base_link 좌표로 쓰면 지도가 어떻게 보일지 설명하자.</p><label for="a2">내 답</label><textarea id="a2"></textarea></div>
   <div class="ex"><h4>문제 3 · 계산</h4><p>fx = fy = 400, cx = 320, cy = 240, k1 = −0.2(다른 계수는 0)인 카메라에서 정규화 좌표 (0.5, 0)의 점은 몇 번 픽셀에 찍히는가? 왜곡이 없을 때와 몇 픽셀 차이인가? 또 이 방사 왜곡 모델이 접히는(r<sub>d</sub>가 r에 대해 더 이상 증가하지 않는) 반경 r을 구하고, 그 반경이 640 × 480 이미지 안에 들어오는지 판단하자.</p><label for="a3">내 답</label><textarea id="a3"></textarea></div>
@@ -579,6 +579,49 @@ Eigen::Vector2d project(const Eigen::Vector3d&amp; Pc, double fx, double fy, dou
   <div class="ex"><h4>문제 5 · 도전</h4><p>(1) 9절의 두 식 h1ᵀBh2 = 0, h1ᵀBh1 = h2ᵀBh2를 r1, r2의 성질에서 유도하자. (2) skew를 포함하면 사진이 최소 몇 장 필요하고, skew = 0으로 고정하면 몇 장인가? (3) 모든 사진에서 보드를 정확히 정면(보드 평면이 이미지 평면과 평행)으로만 찍으면 왜 fx와 보드까지의 거리를 구분할 수 없는지 설명하자.</p><label for="a5">내 답</label><textarea id="a5"></textarea></div>
   <div class="bar"><button class="btn pri" id="copyAns" type="button">답안 전체 복사</button><label class="done"><input type="checkbox" id="doneChk"> 이 강의 완료로 표시</label><span class="flash" id="ansMsg"></span></div>
 
+  <h2>연습문제 해설</h2>
+  <p>각 문제를 눌러 펼침. 숫자는 반올림했으니 끝자리가 조금 달라도 괜찮다.</p>
+  <details class="sol"><summary>문제 1 · 계산</summary>
+<pre><code>(1) u = 500 · 0.4/2.5 + 320 = 80 + 320 = 400
+    v = 500 · 0.2/2.5 + 240 = 40 + 240 = 280          → (400, 280)
+
+(2) X/Z = 0.8/5 = 0.16, Y/Z = 0.4/5 = 0.08로 (1)과 같음 → (400, 280)
+
+(3) x = (420 − 320)/500 = 0.2,  y = (190 − 240)/500 = −0.1
+    P = 3 · (0.2, −0.1, 1) = (0.6, −0.3, 3.0) m
+
+(4) FOV = 2 atan(320/500) = 2 · 32.6° = 65.2°</code></pre>
+  <p>(2)는 5절의 "픽셀은 광선"을 확인하는 문제다. 같은 광선 위의 점은 거리가 달라도 같은 픽셀에 찍히므로, (3)처럼 깊이를 따로 알아야만 3D 위치를 복원할 수 있다.</p>
+  </details>
+  <details class="sol"><summary>문제 2 · 개념</summary>
+  <p>6절의 R<sub>body_optical</sub>을 곱하면 P<sub>body</sub> = (z<sub>opt</sub>, −x<sub>opt</sub>, −y<sub>opt</sub>)이다.</p>
+<pre><code>(0, 0, 2)       →  (2, 0, 0)          로봇 앞 2 m
+(0.5, −0.3, 2)  →  (2, −0.5, 0.3)     앞 2 m, 오른쪽 0.5 m(y가 음수), 위 0.3 m</code></pre>
+  <p>optical에서 x = 0.5는 오른쪽, y = −0.3은 위쪽(optical의 y는 아래가 +)이므로 결과와 맞는다. 회전을 빠뜨리면 optical의 z(앞)가 body의 z(위)로 해석되어, 카메라 앞에 있는 벽과 물체가 모두 로봇 머리 위에 떠 있는 것처럼 보인다. 지도 전체가 앞으로 90° 넘어져 바닥이 정면에 세워진 모양이 되고, 로봇이 앞으로 가면 지도에서는 위로 올라가는 것처럼 나타남. 좌우도 x와 y가 뒤섞여 회전 방향이 엉뚱하게 보인다.</p>
+  </details>
+  <details class="sol"><summary>문제 3 · 계산</summary>
+<pre><code>r² = 0.25,   배율 1 + k1 r² = 1 − 0.05 = 0.95
+x_d = 0.5 · 0.95 = 0.475
+u = 400 · 0.475 + 320 = 510,   v = 240
+왜곡이 없으면 u = 400 · 0.5 + 320 = 520  → 10 px 안쪽으로 당겨짐(술통형)
+
+r_d = r (1 + k1 r²) = r − 0.2 r³
+dr_d/dr = 1 − 0.6 r² = 0   →  r = √(1/0.6) = 1.291
+그때 r_d = 1.291 · (1 − 0.2 · 1.667) = 0.861</code></pre>
+  <p>왜곡된 이미지에서 이 모델이 표현할 수 있는 가장 먼 점은 중심에서 r<sub>d</sub> = 0.861, 픽셀로 400 × 0.861 = 344 px까지다. 이미지의 가로 끝(320 px)은 그 안에 들어오지만, 모서리는 중심에서 √(320² + 240²) = 400 px라 범위 밖이다. 즉 k1 = −0.2 하나만으로는 이 이미지의 네 모서리를 설명할 수 없고, 모서리 픽셀을 역왜곡하면 반복이 수렴하지 않거나 엉뚱한 값을 준다. 실제 보정에서는 k2 같은 고차 항이 이 접힘을 바깥으로 밀어내므로, 광각 렌즈일수록 계수를 충분히 두고 보정 사진이 모서리까지 닿게 찍어야 한다.</p>
+  </details>
+  <details class="sol"><summary>문제 4 · 함정</summary>
+  <p>(1) 해상도를 두 배로 하면 같은 각도가 두 배의 픽셀을 차지하므로 fx = fy = 900이다. 주점도 두 배가 되는데, 픽셀 좌표가 픽셀의 중심을 가리키는 OpenCV 규약을 정확히 따르면 c' = 2(c + 0.5) − 0.5이므로 cx = 644.5, cy = 476.5다(간단히 644, 476으로 써도 0.5 px 차이). k1은 정규화 좌표에서 정의된 무차원 값이라 그대로 −0.28이다.</p>
+  <p>(2) 가운데 400 × 300을 자르면 왼쪽 위에서 (120, 90)만큼 잘려 나가므로 cx = 322 − 120 = 202, cy = 238 − 90 = 148이다. fx, fy와 k1은 그대로다. 픽셀 크기가 바뀐 것이 아니라 원점만 옮겨졌기 때문이다.</p>
+  <p>(3) K는 카메라 고유의 성질이지만 "픽셀 단위로" 적힌 값이다. 픽셀의 크기(리사이즈)나 원점의 위치(크롭)가 바뀌면 같은 물리적 카메라라도 K의 숫자가 바뀐다. 바뀌지 않는 것은 렌즈의 실제 초점거리(mm), 시야각, 그리고 정규화 좌표에서 정의된 왜곡 계수다. 리사이즈한 이미지에 원래 K를 쓰면 시야각을 절반으로 착각하게 되어 pose와 깊이가 모두 틀어진다. ROS의 <code>image_proc</code>이 이미지를 줄일 때 <code>CameraInfo</code>의 K도 함께 바꾸는 이유다.</p>
+  </details>
+  <details class="sol"><summary>문제 5 · 도전</summary>
+  <p>(1) H = λK[r1 r2 t]에서 h1 = λKr1, h2 = λKr2이므로 r1 = K⁻¹h1/λ, r2 = K⁻¹h2/λ다. 회전 행렬의 열은 서로 수직이고 길이가 1이다.</p>
+<pre><code>r1ᵀ r2 = 0          →  h1ᵀ K⁻ᵀ K⁻¹ h2 = 0       →  h1ᵀ B h2 = 0
+r1ᵀ r1 = r2ᵀ r2     →  h1ᵀ B h1 = h2ᵀ B h2</code></pre>
+  <p>(2) B는 대칭 3×3이라 원소가 6개이고, 전체 상수배는 정해지지 않으므로 미지수는 5개다. 사진 한 장이 식 2개를 주므로 skew를 포함하면 최소 3장이 필요하다. skew = 0이면 B12 = 0이라는 식이 하나 더 생겨 2장으로도 풀린다. 실제로는 잡음 때문에 훨씬 많은 사진(20장 이상)을 쓰고 최소제곱으로 푼다.</p>
+  <p>(3) 보드가 정면이면 R = I이고 보드 위의 점은 모두 같은 깊이 Z에 있다. 그러면 u = fx·X/Z + cx라서, fx를 2배로 하고 Z도 2배로 하면 모든 코너가 정확히 같은 픽셀에 찍힌다. 크기만 바뀌는 장면에서는 "초점거리가 크다"와 "보드가 가깝다"가 구분되지 않는 것이다. 식으로 보면 정면 사진들의 호모그래피는 모두 h1 ∝ (fx, 0, 0), h2 ∝ (0, fy, 0) 꼴이 되어 서로 같은 정보만 주고, B를 정하는 식들이 서로 종속이 된다(연립방정식의 계수 행렬 V가 특이해짐). 보드를 기울이면 한 장 안에서 깊이가 서로 다른 점들이 생기고, 원근 효과의 정도가 fx와 Z를 따로 알려 준다. 9절의 "다양한 기울기로 찍자"는 습관의 이유다.</p>
+  </details>
   <nav class="pn" id="pn" aria-label="이전 다음 강의"></nav>
 </article>
 <aside class="toc" id="toc" aria-label="목차"></aside>
