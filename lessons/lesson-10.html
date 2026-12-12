@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>10강 번들 조정 · Visual SLAM 강의노트</title>
+<meta name="claude:search" content="Visual SLAM 강의노트 10강. 번들 조정(bundle adjustment), 재투영 오차, 야코비안과 정규 방정식의 희소 구조, 슈어 보수, 게이지 자유도, 레벤버그-마쿼트, 후버 커널과 이상치 제거, 로컬 BA와 전역 BA, g2o, Ceres, GTSAM을 다루는 한국어 강의 페이지. 희소 구조 실험실, 손 계산 예제, numpy 코드, 연습문제가 있음.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;700&family=Noto+Sans+KR:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-root="../">
+<header class="top"><div class="top-in">
+  <a class="logo" href="../index.html"><i></i>Visual SLAM 강의노트</a>
+  <nav class="menu" aria-label="주 메뉴"><a href="../index.html">홈</a><a href="../index.html#curriculum">커리큘럼</a><a href="../index.html#how">공부 방법</a><a href="lesson-09.html">9강</a><a href="lesson-10.html" aria-current="page">10강</a></nav>
+</div></header>
+
+<div class="doc">
+<article>
+  <p class="crumb"><a href="../index.html#curriculum">커리큘럼</a> › 파트 2 · 카메라 기하 › 10강</p>
+  <h1>번들 조정</h1>
+  <p class="lede">9강에서 점을 고정하고 카메라를 다듬었고(PnP), 카메라를 고정하고 점을 다듬었다(삼각측량). 번들 조정은 둘을 동시에 한다. 카메라 수십 대의 pose와 점 수천 개의 위치를 한꺼번에 움직여 모든 관측의 재투영 오차를 최소화하는, Visual SLAM과 SfM의 정확도를 결정하는 최적화다. 변수가 수만 개라 정규 방정식을 그대로 풀면 감당할 수 없지만, 점과 점 사이에는 아무 관계가 없다는 구조 덕분에 슈어 보수라는 트릭으로 카메라 수 크기의 문제로 줄일 수 있다. 이 강의는 그 희소 구조와 슈어 보수, 게이지 자유도, 강건 커널과 이상치 제거, 그리고 g2o와 Ceres로 구현하는 방법을 다룬다. 5강의 최적화와 9강의 야코비안이 여기서 하나로 합쳐짐.</p>
+
+  <div class="goal">
+    <div><b>이 강의를 마치면</b><ul>
+      <li>번들 조정의 비용 함수와 변수를 정의함</li>
+      <li>관측 하나의 야코비안이 카메라 블록 하나와 점 블록 하나에만 0이 아닌 이유를 설명함</li>
+      <li>정규 방정식 행렬 H의 화살촉 구조를 그리고 0 아닌 원소의 수를 셈</li>
+      <li>슈어 보수를 유도하고 계산량이 어떻게 줄어드는지 설명함</li>
+      <li>게이지 자유도 7(단안)과 그 처리 방법을 설명함</li>
+      <li>후버 커널과 카이제곱 문턱으로 이상치를 다루는 절차를 구현함</li>
+      <li>g2o, Ceres로 번들 조정을 구성하는 코드를 읽고 씀</li>
+    </ul></div>
+    <div><b>준비물</b><p>5강의 가우스-뉴턴, 레벤버그-마쿼트, 후버 커널. 9강 12절의 재투영 오차 pose 야코비안. 블록 행렬의 곱셈과 가우스 소거. 4강의 정보 행렬(공분산의 역행렬)이라는 말.</p><b>예상 시간</b><p>읽기 2시간 30분, 예제와 코드 1시간 30분, 연습문제 1시간</p></div>
+  </div>
+
+  <div class="lab">
+    <div class="fig" role="img" aria-label="번들 조정의 야코비안, 정규 방정식 행렬, 슈어 보수 행렬에서 0이 아닌 블록을 색칠한 그림"><svg id="svg10"></svg></div>
+    <div class="panel">
+      <div class="res"><b>H의 희소도</b><span class="big" id="res10"></span></div>
+      <div class="ctl"><label for="m10">카메라 수 m <output id="m10o"></output></label><input type="range" id="m10" min="2" max="8" step="1" value="5"></div>
+      <div class="ctl"><label for="n10">점 수 n <output id="n10o"></output></label><input type="range" id="n10" min="6" max="30" step="1" value="16"></div>
+      <div class="ctl"><label for="w10">점 하나를 보는 카메라 수 <output id="w10o"></output></label><input type="range" id="w10" min="2" max="8" step="1" value="3"></div>
+      <div class="bar" style="margin-top:0"><button class="btn" id="fix10" type="button" aria-pressed="false">첫 카메라 고정</button><button class="btn" id="win10" type="button">긴 궤적</button><button class="btn" id="all10" type="button">모두가 모두를</button><button class="btn" id="reset10" type="button">처음으로</button></div>
+    </div>
+  </div>
+  <div class="mats" id="mats10"></div>
+  <p class="cap">실험실: 카메라가 한 줄로 움직이며 점을 보고, 점 하나는 연속한 카메라 몇 대에서 관측된다고 둔 장면이다. 왼쪽은 야코비안 J로, 행 두 개가 관측 하나이고 각 행에는 그 관측을 만든 카메라 블록(노랑)과 점 블록(파랑)만 칠해져 있다. 가운데 H = JᵀJ는 왼쪽 위 카메라 블록 대각, 오른쪽 아래 점 블록 대각, 그리고 둘을 잇는 빨간 결합 블록으로 이루어진 화살촉 모양이다. 오른쪽은 점을 소거하고 남은 슈어 보수 S다. <b>긴 궤적</b>을 누르면 이웃한 카메라끼리만 점을 함께 보므로 S가 띠 모양으로 성기고, <b>모두가 모두를</b> 누르면 모든 카메라가 모든 점을 보아 S가 꽉 찬다. 어느 경우든 점 블록 대각은 그대로 대각이라는 점이 슈어 보수의 출발점이다(5절). <b>첫 카메라 고정</b>은 게이지를 잡는 가장 단순한 방법으로, 그 카메라의 열이 사라진다(7절).</p>
+
+  <h2>1. 번들 조정이라는 이름</h2>
+  <p>3D 점 하나에서 여러 카메라로 뻗는 광선들을 다발(bundle)이라 부른다. 카메라 pose와 점의 위치가 정확하면 모든 광선이 각 이미지의 관측 픽셀을 정확히 지난다. 잡음과 초깃값 오차 때문에 그렇지 않으니, 광선 다발이 관측과 가장 잘 맞도록 카메라와 점을 함께 조정(adjust)한다는 뜻이다. 사진측량(photogrammetry)에서 1950년대부터 쓰던 말이고, 컴퓨터 비전의 SfM(Structure from Motion), Visual SLAM의 백엔드, 그리고 Google 지도의 3D 재구성까지 같은 문제를 푼다.</p>
+  <p>Visual SLAM에서 번들 조정은 두 가지로 쓰인다. <b>로컬 BA</b>는 새 키프레임이 들어올 때마다 그 주변 키프레임과 점들만 다듬고, <b>전역 BA</b>는 루프 클로저(13강) 뒤에 지도 전체를 다듬는다. 그 사이의 트래킹은 9강의 모션 전용 BA(pose만)로 한다. 점만 최적화하는 구조 전용 BA도 있다. 결국 9강과 이 강의는 같은 비용 함수를 어떤 변수로 최적화하느냐의 차이다.</p>
+
+  <h2>2. 문제 정의</h2>
+  <p>카메라 m대의 pose T<sub>i</sub> = (R<sub>i</sub>, t<sub>i</sub>)(월드 → 카메라), 점 n개의 위치 P<sub>j</sub>, 그리고 "카메라 i가 점 j를 픽셀 u<sub>ij</sub>에서 보았다"는 관측의 집합 𝒪이 있다.</p>
+<pre><code>min    Σ_{(i,j)∈𝒪}  ρ( e_ijᵀ Σ_ij⁻¹ e_ij )
+T, P
+
+e_ij = π( R_i P_j + t_i ) − u_ij          (재투영 오차, 2차원)
+Σ_ij  = σ_ij² I                          (관측 잡음, σ는 피라미드 레벨에 비례)
+ρ     = 후버 같은 강건 함수 (9절)</code></pre>
+  <ul>
+    <li><b>변수</b>: 카메라마다 6개(SE(3)), 점마다 3개. 키프레임 50개, 점 5000개면 15300개.</li>
+    <li><b>잔차</b>: 관측마다 2개. 점 하나가 평균 4번 관측되면 4만 개.</li>
+    <li><b>왜 이 비용인가</b>: 픽셀 잡음이 독립 가우시안이면 이 비용의 최소점이 최대 우도 추정이다(4강, 5강 1절). 측정이 일어나는 공간, 즉 이미지 평면에서 오차를 재기 때문에 3D 거리나 대수적 오차보다 통계적으로 정당하다.</li>
+    <li><b>Σ<sub>ij</sub></b>: ORB-SLAM은 피라미드 레벨 l에서 검출된 특징점의 σ²를 1.2<sup>2l</sup>로 둔다(7강의 스케일 팩터 1.2). 큰 스케일에서 찾은 코너일수록 위치가 덜 정확하기 때문이다. 정보 행렬 Σ⁻¹이 오차에 곱해져 무게를 정함.</li>
+  </ul>
+
+  <h2>3. 야코비안</h2>
+  <p>관측 (i, j)의 잔차 e<sub>ij</sub>는 카메라 i와 점 j에만 의존한다. 그래서 전체 변수 벡터 x = (ξ<sub>1</sub>, …, ξ<sub>m</sub>, P<sub>1</sub>, …, P<sub>n</sub>)에 대한 야코비안의 행 두 개는 거의 전부 0이다.</p>
+<pre><code>∂e_ij/∂x = [ 0 … 0   J_c,ij   0 … 0   │   0 … 0   J_p,ij   0 … 0 ]
+                     (2×6, 카메라 i)          (2×3, 점 j)
+
+P' = R_i P_j + t_i = (X', Y', Z')
+
+∂π/∂P' = [ fx/Z'    0     −fx X'/Z'² ]
+         [  0     fy/Z'   −fy Y'/Z'² ]
+
+J_c,ij = ∂π/∂P' · [ I   −[P']× ]          (9강 12절, 왼쪽 섭동, δ = (ρ, φ))
+J_p,ij = ∂π/∂P' · R_i                       (9강 4절)</code></pre>
+  <p>새로 배울 식은 없다. 9강에서 따로 유도한 두 야코비안을 한 행에 나란히 놓은 것이 전부다. 실험실 왼쪽 그림의 각 행에 노란 블록 하나와 파란 블록 하나만 있는 것이 이 구조다.</p>
+
+  <h2>4. 정규 방정식의 희소 구조</h2>
+  <p>가우스-뉴턴(5강)의 정규 방정식 HΔx = −g에서 H = Σ J<sub>ij</sub>ᵀ Σ<sub>ij</sub>⁻¹ J<sub>ij</sub>다. 관측 하나가 H에 더하는 항은 카메라 i와 점 j의 행, 열 교차점 네 곳에만 들어간다.</p>
+<pre><code>J_ijᵀ J_ij 가 채우는 곳:
+  (i, i): J_cᵀ J_c  (6×6)     (i, j): J_cᵀ J_p  (6×3)
+  (j, i): J_pᵀ J_c  (3×6)     (j, j): J_pᵀ J_p  (3×3)
+
+전부 더하면                          카메라   점
+     [ H_cc   H_cp ]           카메라 [ ■         ▪ ▪   ▪     ]
+H =  [             ]                 [   ■     ▪   ▪ ▪   ▪   ]
+     [ H_pc   H_pp ]                 [     ■     ▪   ▪ ▪   ▪ ]
+                                점   [ ▪       ■             ]
+H_cc: 카메라 블록 대각 (m개의 6×6)       [   ▪       ■           ]
+H_pp: 점 블록 대각 (n개의 3×3)           [ ▪ ▪         ■         ]
+H_cp: 관측이 있는 곳만 0이 아님           [   ▪ ▪         ■       ]
+                                     [     ▪ ▪         ■     ]  …</code></pre>
+  <p>가장 중요한 성질은 <b>H<sub>pp</sub>가 블록 대각</b>이라는 것이다. 서로 다른 두 점이 하나의 잔차에 함께 나타나는 일은 없으므로, 점과 점 사이의 블록은 언제나 0이다. 카메라와 카메라 사이도 마찬가지로 H<sub>cc</sub>가 블록 대각이다(오도메트리 같은 다른 제약을 더하면 달라짐). 오른쪽 아래가 긴 대각선이고 위와 왼쪽에 결합 블록이 붙은 모양을 화살촉(arrowhead) 구조라 한다.</p>
+  <p>14절 코드의 작은 문제(카메라 6대, 점 80개, 관측 406개)에서 변수는 264개(카메라 2대 고정)이고, H에서 0이 아닌 원소는 15%다. 문제가 커지면 이 비율은 급격히 작아진다. 카메라 50대, 점 5000개면 0.1% 아래로 떨어진다.</p>
+
+  <h2>5. 슈어 보수</h2>
+  <h3>블록 소거</h3>
+  <p>정규 방정식을 카메라 증분 Δx<sub>c</sub>와 점 증분 Δx<sub>p</sub>로 나눠 쓰자. 오른쪽은 v = −g다.</p>
+<pre><code>[ B    E ] [ Δx_c ]   [ v_c ]          B = H_cc (6m×6m, 블록 대각)
+[ Eᵀ   C ] [ Δx_p ] = [ v_p ]          C = H_pp (3n×3n, 블록 대각),  E = H_cp</code></pre>
+  <p>둘째 줄에서 Δx<sub>p</sub> = C⁻¹(v<sub>p</sub> − EᵀΔx<sub>c</sub>)이다. 이것을 첫째 줄에 넣으면 점이 사라진 식이 남는다.</p>
+<pre><code>(B − E C⁻¹ Eᵀ) Δx_c = v_c − E C⁻¹ v_p
+ └─── S ───┘                           S: 슈어 보수 (Schur complement), 6m×6m
+
+1. C⁻¹:  3×3 블록 n개의 역행렬            → O(n), 거의 공짜
+2. S와 오른쪽 조립: 점마다 그 점을 본 카메라 쌍에 W_i C_j⁻¹ W_kᵀ 를 더함
+3. S Δx_c = b 풀기 (6m×6m, 촐레스키)      → O(m³)
+4. 역대입: Δx_p,j = C_j⁻¹ ( v_p,j − Σ_i W_ijᵀ Δx_c,i )   점마다 따로</code></pre>
+  <p>핵심은 C가 블록 대각이라 그 역행렬이 3×3 역행렬 n개로 끝난다는 점이다. 원래는 (6m + 3n)×(6m + 3n) 행렬을 풀어야 했는데, 이제 6m×6m만 풀면 된다. 점이 카메라보다 수십~수백 배 많으므로(n ≫ m) 이득이 엄청나다. 14절 코드에서 카메라 20대, 점 1500개를 비교하면 4620×4620 행렬을 그대로 푸는 데 수백 ms가 걸리지만, 3×3 역행렬 1500개와 120×120 행렬 풀기는 1 ms 남짓이다.</p>
+  <h3>확률적 의미</h3>
+  <p>슈어 보수는 단순한 계산 트릭이 아니다. 4강에서 가우시안의 정보 행렬(공분산의 역)을 다룰 때, 결합 분포에서 일부 변수를 적분해 없애는 주변화(marginalization)는 정보 행렬의 슈어 보수와 같다. 즉 S는 "점의 위치를 모르는 상태에서 카메라 pose들에 대해 남은 정보"다. 12강에서 슬라이딩 윈도우 밖으로 나가는 키프레임을 버릴 때 이 성질을 그대로 쓴다. 점 대신 오래된 카메라를 슈어 보수로 소거하는 것이 마지널라이제이션이다.</p>
+  <h3>왜 점을 소거하나</h3>
+  <p>카메라를 소거하고 점만 남길 수도 있다. 그러면 B⁻¹은 쉽지만(이것도 블록 대각) 남는 행렬이 3n×3n이 되어 오히려 커진다. 소거할 쪽은 "블록 대각이면서 개수가 많은 쪽"이어야 이득이다. Visual SLAM에서는 언제나 점이 그쪽이다.</p>
+
+  <h2>6. S의 구조와 푸는 방법</h2>
+  <p>S의 (i, k) 블록은 카메라 i와 k가 <b>함께 본 점</b>이 하나라도 있을 때만 0이 아니다. 점 j를 본 카메라들끼리는 모두 서로 연결되기 때문이다. 그래서 S의 모양은 카메라들의 공시성(covisibility) 그래프 그 자체다(11강, 13강에서 ORB-SLAM이 쓰는 그 그래프).</p>
+  <ul>
+    <li><b>긴 궤적</b>(실험실의 긴 궤적): 이웃한 키프레임끼리만 점을 공유하면 S는 띠 행렬이다. 희소 촐레스키(CHOLMOD, Eigen의 SimplicialLDLT)로 거의 선형 시간에 풀린다.</li>
+    <li><b>한 장소를 계속 보는 경우</b>(모두가 모두를): S가 꽉 찬다. 카메라 수가 수백 이하면 밀집 촐레스키로 충분하다.</li>
+    <li><b>대규모 SfM</b>(카메라 수만 대): S를 만드는 것조차 부담이라, S를 명시적으로 만들지 않고 S와 벡터의 곱만으로 푸는 반복법(전처리 공액 기울기, PCG)을 쓴다. Ceres의 <code>ITERATIVE_SCHUR</code>가 이것이다.</li>
+  </ul>
+  <div class="note"><b>Ceres의 선택지:</b> <code>DENSE_SCHUR</code>(S를 밀집으로, 카메라 수십 대), <code>SPARSE_SCHUR</code>(S를 희소로, SLAM의 일반적 선택), <code>ITERATIVE_SCHUR</code>(대규모). g2o에서는 <code>BlockSolver_6_3</code>(카메라 6, 점 3)에 <code>LinearSolverCholmod</code> 또는 <code>LinearSolverEigen</code>를 붙이고, 점 정점에 <code>setMarginalized(true)</code>를 표시하면 그 정점들이 슈어 보수로 소거된다.</div>
+
+  <h2>7. 게이지 자유도</h2>
+  <h3>왜 생기나</h3>
+  <p>모든 카메라와 모든 점을 함께 회전하고 평행이동해도 재투영 오차는 하나도 변하지 않는다. 카메라와 점의 상대 관계만 관측되기 때문이다. 단안 카메라는 여기에 스케일까지 더해서, 전체를 2배로 키워도 모든 픽셀이 그대로다(8강 5절). 따라서 단안 번들 조정의 비용 함수는 7차원(회전 3 + 이동 3 + 스케일 1)의 방향으로 완전히 평평하다. 이것을 게이지 자유도(gauge freedom)라 한다.</p>
+  <p>평평한 방향이 있으면 H가 특이 행렬이 된다. 14절 코드에서 아무것도 고정하지 않고 H를 만들면 0에 가까운 고윳값이 정확히 <b>7개</b> 나온다. 카메라 0을 고정하면 1개(스케일)가 남고, 카메라 0과 1을 모두 고정하면 0개가 된다.</p>
+  <h3>처리 방법</h3>
+  <ul>
+    <li><b>고정</b>: 카메라 하나의 pose를 상수로 둔다(6자유도 제거). 단안이면 스케일을 위해 두 번째 카메라의 위치 하나나 기준선 길이를 더 고정한다. 가장 흔한 방법이다. ORB-SLAM의 로컬 BA는 창 밖의 키프레임들을 고정해서 게이지를 자연스럽게 잡는다.</li>
+    <li><b>사전 정보</b>(prior): 첫 카메라에 아주 강한 가우시안 사전 정보를 단다. 고정과 거의 같지만 그래프 최적화 라이브러리에서 다루기 편함.</li>
+    <li><b>그냥 둠</b>: LM의 감쇠 λ가 H + λI를 정칙으로 만들어 주므로 풀리긴 한다. 다만 매 반복 해가 게이지 방향으로 조금씩 떠다녀 지도 전체가 미세하게 돌거나 커질 수 있다. 결과를 비교하거나 다른 센서와 합칠 때 문제가 된다.</li>
+  </ul>
+
+  <h2>8. 레벤버그-마쿼트로 풀기</h2>
+  <p>번들 조정은 거의 항상 LM(5강 8절)으로 푼다. 초깃값이 꽤 틀려 있을 수 있고, 게이지나 약하게 관측된 점 때문에 H가 특이에 가까울 수 있어서 감쇠가 필요하기 때문이다.</p>
+<pre><code>반복:
+  1. 현재 추정에서 모든 관측의 잔차와 야코비안 → 블록 H, g 조립
+  2. 대각에 λ·diag(H) 더함 (마쿼트 방식)
+  3. 슈어 보수로 Δx_c, 역대입으로 Δx_p
+  4. 카메라: T_i ← exp(δ_i^) T_i,  점: P_j ← P_j + Δx_p,j
+  5. 비용이 줄면 수락하고 λ ← λ/10, 늘면 되돌리고 λ ← λ·10</code></pre>
+  <p>14절 코드는 회전 2°, 위치 10 cm, 점 20 cm의 오차를 준 초깃값(재투영 RMS 28.9 px)에서 시작해 두 번의 반복으로 1.12 px에 수렴한다. 참값에서의 RMS(1.41 px)보다 작은 것이 이상해 보이지만 당연하다. 잔차 812개에 변수가 264개라, 최적화가 잡음의 일부를 변수로 흡수한다. 최소 제곱 이론에 따르면 최적점에서 비용의 기댓값은 σ²(잔차 수 − 변수 수) = 1²·(812 − 264) = 548이고, RMS로 바꾸면 √(548/406) = 1.16 px로 실제 결과와 잘 맞는다. 재투영 오차가 참값보다 작다고 해서 추정이 참값보다 좋은 것은 아니며, 변수가 많을수록 이 착시가 커진다.</p>
+
+  <h2>9. 강건 커널과 이상치 제거</h2>
+  <p>매칭 오답(7강)은 RANSAC(8강, 9강)으로 대부분 걸러지지만, 일부는 지도에 들어간다. 그대로 최소 제곱을 하면 오차가 큰 관측 몇 개가 모든 것을 끌고 간다. 14절 코드에서 관측의 5%를 무작위 위치로 바꾸면, 보통 최소 제곱 BA는 카메라 회전이 46°, 위치가 4 m나 틀어지는 완전한 실패를 낸다.</p>
+  <h3>후버 커널</h3>
+  <p>5강 15절의 후버 함수는 잔차가 문턱 δ보다 작으면 제곱, 크면 선형으로 자란다. 반복 재가중(IRLS)으로 구현하면 큰 잔차의 관측에 가중치 w = δ/|e| &lt; 1을 곱하는 것과 같다. δ는 카이제곱 문턱에서 정한다. 재투영 오차는 2차원이라 95% 문턱이 5.991σ², 즉 |e| &lt; 2.45σ다. 같은 데이터에 후버(δ = 2.45 px)를 쓰면 카메라 오차가 0.5°, 8 cm로 돌아온다.</p>
+  <h3>제거 후 재최적화</h3>
+  <p>그래도 끝이 아니다. 후버는 이상치의 영향을 줄일 뿐 없애지는 않아서, 관측이 두세 개뿐인 점은 이상치 하나에 여전히 끌려간다(코드의 점 오차 평균 19.8 cm). 그래서 ORB-SLAM의 로컬 BA(<code>Optimizer::LocalBundleAdjustment</code>)는 이렇게 한다.</p>
+  <ol>
+    <li>후버 커널을 켜고 5번 반복한다.</li>
+    <li>카이제곱 값(e<sup>ᵀ</sup>Σ⁻¹e)이 5.991을 넘거나 깊이가 음수인 관측을 이상치로 표시해 뺀다.</li>
+    <li>커널 없이 10번 더 반복한다.</li>
+    <li>최종 결과에서 다시 문턱을 넘는 관측은 키프레임과 맵 포인트의 연결을 끊는다.</li>
+  </ol>
+  <p>코드에서 이 절차를 따르면 이상치 20개를 모두 찾아 빼고(정상 관측 17개도 함께 빠짐, 카이제곱 95% 문턱이니 정상의 약 5%는 빠지는 것이 당연함), 점 오차 평균이 7.3 cm, 남은 관측의 재투영 RMS가 1.05 px로 잡음 수준까지 내려간다. 관측이 하나만 남은 점 3개는 지도에서 뺐다.</p>
+
+  <h2>10. 초깃값과 국소 최소</h2>
+  <p>번들 조정은 비선형 최소 제곱이라 초깃값에서 가까운 국소 최소로 간다. SLAM에서는 초깃값이 언제나 꽤 좋다. 카메라는 트래킹(9강 PnP)에서, 점은 삼각측량(9강)에서 오기 때문이다. 문제가 되는 경우는 다음과 같다.</p>
+  <ul>
+    <li><b>초기화 직후</b>: 8강에서 구한 두 장의 pose와 첫 지도로 전역 BA를 돌린다. 이 시점에 기준선이 짧으면 깊이가 엉망이라 BA가 수렴해도 엉뚱한 해일 수 있음. 시차 검사가 중요한 이유다.</li>
+    <li><b>루프 클로저 직후</b>: 누적 오차가 큰 상태에서 루프를 닫으면 초깃값이 정답과 멀다. 그래서 먼저 포즈 그래프 최적화(12강, 13강)로 대략 맞춘 다음 전역 BA를 돌린다.</li>
+    <li><b>먼 점과 역깊이</b>: 깊이가 불확실한 점은 3D 좌표 대신 역깊이(9강 7절)로 두면 비용 함수가 더 2차 함수에 가까워져 수렴이 좋아진다.</li>
+  </ul>
+
+  <h2>11. 로컬 BA와 전역 BA</h2>
+  <div class="scroll"><table>
+    <thead><tr><th></th><th>로컬 BA</th><th>전역 BA</th></tr></thead>
+    <tbody>
+      <tr><td>언제</td><td>새 키프레임마다 (로컬 매핑 스레드)</td><td>루프 클로저 뒤, 또는 오프라인 마무리</td></tr>
+      <tr><td>변수</td><td>현재 키프레임 + 공시성 이웃 키프레임 + 그들이 보는 점</td><td>모든 키프레임과 모든 점</td></tr>
+      <tr><td>고정</td><td>그 점들을 보지만 이웃이 아닌 키프레임</td><td>첫 키프레임</td></tr>
+      <tr><td>규모</td><td>키프레임 10~30개, 점 수천 개</td><td>키프레임 수백~수천 개</td></tr>
+      <tr><td>시간</td><td>수십~수백 ms</td><td>수 초~수 분 (별도 스레드)</td></tr>
+    </tbody>
+  </table></div>
+  <p>로컬 BA의 고정 키프레임은 두 가지 역할을 한다. 창 안의 점들이 그 키프레임들에서도 관측되므로 그 관측을 버리지 않고 쓸 수 있고, 동시에 게이지를 잡아 준다. 창 밖의 정보를 그냥 버리는 셈이라 엄밀하지는 않은데, 이를 정보 손실 없이 하려는 것이 12강의 마지널라이제이션이다. ORB-SLAM은 버리는 쪽을, VINS-Mono와 OKVIS는 마지널라이제이션 쪽을 택했다.</p>
+
+  <h2>12. 라이브러리로 구현하기</h2>
+  <h3>g2o</h3>
+  <p>그래프 최적화 라이브러리로, 변수를 정점(vertex), 잔차를 간선(edge)으로 표현한다. ORB-SLAM이 쓴다.</p>
+<pre><code>#include &lt;g2o/core/block_solver.h&gt;
+#include &lt;g2o/core/optimization_algorithm_levenberg.h&gt;
+#include &lt;g2o/solvers/eigen/linear_solver_eigen.h&gt;
+#include &lt;g2o/types/sba/types_six_dof_expmap.h&gt;
+
+using Block = g2o::BlockSolver_6_3;                       // 카메라 6, 점 3
+auto solver = new g2o::OptimizationAlgorithmLevenberg(
+    std::make_unique&lt;Block&gt;(std::make_unique&lt;g2o::LinearSolverEigen&lt;Block::PoseMatrixType&gt;&gt;()));
+g2o::SparseOptimizer opt;  opt.setAlgorithm(solver);
+
+for (int i = 0; i &lt; m; ++i) {                              // 카메라 정점: SE3Quat = T_cw
+  auto* v = new g2o::VertexSE3Expmap();
+  v-&gt;setId(i);  v-&gt;setEstimate(g2o::SE3Quat(R[i], t[i]));
+  v-&gt;setFixed(i == 0);                                     // 게이지 (7절)
+  opt.addVertex(v);
+}
+for (int j = 0; j &lt; n; ++j) {                              // 점 정점
+  auto* v = new g2o::VertexPointXYZ();
+  v-&gt;setId(m + j);  v-&gt;setEstimate(P[j]);
+  v-&gt;setMarginalized(true);                                // 슈어 보수로 소거 (5절)
+  opt.addVertex(v);
+}
+for (auto&amp; o : obs) {                                      // 재투영 간선
+  auto* e = new g2o::EdgeSE3ProjectXYZ();
+  e-&gt;setVertex(0, opt.vertex(m + o.j));  e-&gt;setVertex(1, opt.vertex(o.i));
+  e-&gt;setMeasurement(o.uv);
+  e-&gt;setInformation(Eigen::Matrix2d::Identity() / (o.sigma * o.sigma));
+  auto* rk = new g2o::RobustKernelHuber();  rk-&gt;setDelta(std::sqrt(5.991));
+  e-&gt;setRobustKernel(rk);                                  // 9절
+  e-&gt;fx = fx; e-&gt;fy = fy; e-&gt;cx = cx; e-&gt;cy = cy;
+  opt.addEdge(e);
+}
+opt.initializeOptimization();  opt.optimize(10);</code></pre>
+  <h3>Ceres</h3>
+  <p>Google의 비선형 최소 제곱 라이브러리로, 비용 함수를 템플릿 함수자로 쓰면 자동 미분이 야코비안을 만들어 준다. 9강 12절의 야코비안을 손으로 유도하지 않아도 된다는 것이 큰 장점이다.</p>
+<pre><code>#include &lt;ceres/ceres.h&gt;
+#include &lt;ceres/rotation.h&gt;
+
+struct Reproj {
+  Reproj(double u, double v) : u_(u), v_(v) {}
+  template &lt;typename T&gt;
+  bool operator()(const T* cam, const T* pt, T* res) const {   // cam = (회전 벡터 3, 이동 3)
+    T p[3];
+    ceres::AngleAxisRotatePoint(cam, pt, p);
+    p[0] += cam[3];  p[1] += cam[4];  p[2] += cam[5];
+    res[0] = T(fx) * p[0] / p[2] + T(cx) - T(u_);
+    res[1] = T(fy) * p[1] / p[2] + T(cy) - T(v_);
+    return true;
+  }
+  double u_, v_;
+};
+
+ceres::Problem problem;
+for (auto&amp; o : obs)
+  problem.AddResidualBlock(
+      new ceres::AutoDiffCostFunction&lt;Reproj, 2, 6, 3&gt;(new Reproj(o.u, o.v)),
+      new ceres::HuberLoss(std::sqrt(5.991)), cam[o.i], pt[o.j]);
+problem.SetParameterBlockConstant(cam[0]);                 // 게이지
+
+ceres::Solver::Options opt;
+opt.linear_solver_type = ceres::SPARSE_SCHUR;              // 6절
+opt.minimizer_progress_to_stdout = true;
+ceres::Solver::Summary sum;  ceres::Solve(opt, &amp;problem, &amp;sum);
+std::cout &lt;&lt; sum.BriefReport() &lt;&lt; "\n";</code></pre>
+  <p>Ceres는 점과 카메라를 어느 쪽부터 소거할지(ordering)를 스스로 고르지만, <code>ParameterBlockOrdering</code>으로 점을 먼저 소거하라고 지정할 수도 있다. 회전을 쿼터니언으로 둘 때는 <code>SetManifold</code>로 <code>QuaternionManifold</code>를 붙여 2강의 단위 길이 조건을 지킨다.</p>
+  <h3>GTSAM</h3>
+  <p>인자 그래프(factor graph) 라이브러리로, <code>GenericProjectionFactor</code>를 더해 같은 문제를 만든다. 증분 최적화 iSAM2를 제공해서, 새 관측이 들어올 때 영향받는 부분만 다시 푸는 방식이 강점이다. VIO(14강)와 다중 센서 융합에서 많이 쓰인다.</p>
+
+  <h2>13. 손으로 풀어보는 예제</h2>
+  <p>슈어 보수의 흐름을 숫자로 따라가 보자. 카메라 변수 하나(c)와 점 변수 둘(p1, p2)이 모두 스칼라인 가장 작은 경우다. 두 점은 서로 결합되어 있지 않으므로 H의 점 블록이 대각이다.</p>
+<pre><code>[ 10   3   2 ] [ c  ]   [  5 ]          B = 10,  E = [3  2],  C = diag(4, 2)
+[  3   4   0 ] [ p1 ] = [  1 ]
+[  2   0   2 ] [ p2 ]   [ −2 ]
+
+1. C⁻¹ = diag(1/4, 1/2)
+2. S = B − E C⁻¹ Eᵀ = 10 − 3·3/4 − 2·2/2 = 10 − 2.25 − 2 = 5.75
+   b = v_c − E C⁻¹ v_p = 5 − (3·1/4 + 2·(−2)/2) = 5 − (0.75 − 2) = 6.25
+3. c = b / S = 6.25 / 5.75 = 1.0870
+4. p1 = (1 − 3·1.0870) / 4 = −0.5652
+   p2 = (−2 − 2·1.0870) / 2 = −2.0870
+
+검산 (첫 줄): 10·1.0870 + 3·(−0.5652) + 2·(−2.0870) = 10.870 − 1.696 − 4.174 = 5.000</code></pre>
+  <p>3×3 문제를 풀었지만 실제로 "푼" 것은 1×1 식 하나다. 나머지는 나눗셈뿐이다. 실제 번들 조정에서는 숫자가 블록이 되어 c가 6m차원, p가 3×3 블록 n개가 될 뿐 흐름은 같다. S에서 E C⁻¹ Eᵀ를 빼는 것은 "점의 위치가 불확실하기 때문에 카메라에 대해 얻을 수 있는 정보가 줄어드는 양"으로 읽을 수 있다(5절의 확률적 의미).</p>
+
+  <h2>14. 코드로 확인하기</h2>
+  <h3>1) 번들 조정을 처음부터</h3>
+  <p>카메라 6대가 호를 따라 서서 점 80개를 보는 장면. 블록 정규 방정식 조립, 슈어 보수, LM, 후버 커널까지 numpy로 직접 구현했다. 가시성 표, 게이지 자유도의 고윳값, 수렴 과정을 출력한다.</p>
+<pre><code>import numpy as np
+rng = np.random.default_rng(10)
+
+f, cx, cy = 450.0, 320.0, 240.0
+def hat(v): return np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
+def expSO3(w):
+    th = np.linalg.norm(w)
+    if th &lt; 1e-12: return np.eye(3) + hat(w)
+    A = hat(w / th); return np.eye(3) + np.sin(th) * A + (1 - np.cos(th)) * A @ A
+def rot_err(Ra, Rb): return np.degrees(np.arccos(np.clip((np.trace(Ra.T @ Rb) - 1) / 2, -1, 1)))
+
+def make_problem(m=6, n=80, noise=1.0, seed=10):
+    """카메라 m대가 호를 따라 서서 상자 안의 점 n개를 바라봄. 반환: 참 pose, 참 점, 관측 목록"""
+    r = np.random.default_rng(seed)
+    Rs, ts = [], []
+    for k in range(m):
+        yaw = np.radians(-15 + 30 * k / max(m - 1, 1))
+        C = np.array([-1.5 + 3.0 * k / max(m - 1, 1), r.normal(0, 0.05), r.normal(0, 0.1)])   # 월드에서 카메라 중심
+        R = expSO3(np.array([0, yaw, 0])).T                                                  # T_cw의 회전
+        Rs.append(R); ts.append(-R @ C)
+    P = np.c_[r.uniform(-3, 3, n), r.uniform(-1.5, 1.5, n), r.uniform(4, 9, n)]
+    obs = []                                    # (카메라 i, 점 j, 관측 u)
+    for i in range(m):
+        Pc = P @ Rs[i].T + ts[i]
+        for j in range(n):
+            if Pc[j, 2] &lt;= 0.1: continue
+            u = f * Pc[j, :2] / Pc[j, 2] + [cx, cy]
+            if 0 &lt;= u[0] &lt; 640 and 0 &lt;= u[1] &lt; 480:
+                obs.append((i, j, u + r.normal(0, noise, 2)))
+    return np.array(Rs), np.array(ts), P, obs
+
+def residual_and_jac(R, t, X, u):
+    """관측 하나의 잔차(예측 − 관측)와 pose 야코비안 2x6 (왼쪽 섭동, δ = (ρ, φ)), 점 야코비안 2x3"""
+    Pc = R @ X + t; x, y, z = Pc
+    r = f * Pc[:2] / z + [cx, cy] - u
+    Jp = np.array([[f / z, 0, -f * x / z**2], [0, f / z, -f * y / z**2]])     # ∂u/∂P'
+    Jc = Jp @ np.c_[np.eye(3), -hat(Pc)]                                    # 9강 12절
+    Jx = Jp @ R
+    return r, Jc, Jx
+
+def rho(e2, huber):
+    """후버 커널: 잔차 제곱 e2를 받아 강건 비용과 가중치를 돌려줌 (5강 15절)"""
+    if huber is None or e2 &lt;= huber**2: return e2, 1.0
+    e = np.sqrt(e2); return 2 * huber * e - huber**2, huber / e
+
+def total_cost(Rs, ts, P, obs, huber=None):
+    return sum(rho(np.sum(residual_and_jac(Rs[i], ts[i], P[j], u)[0] ** 2), huber)[0] for i, j, u in obs)
+
+def build_normal(Rs, ts, P, obs, fixed, huber=None):
+    """블록별 정규 방정식: Hcc(카메라 블록 대각), Hpp(점 블록 대각), Hcp(카메라-점), gc, gp"""
+    m, n = len(Rs), len(P)
+    Hcc = np.zeros((m, 6, 6)); Hpp = np.zeros((n, 3, 3)); Hcp = {}
+    gc = np.zeros((m, 6)); gp = np.zeros((n, 3)); cost = 0.0
+    for i, j, u in obs:
+        r, Jc, Jx = residual_and_jac(Rs[i], ts[i], P[j], u)
+        c, w = rho(r @ r, huber); cost += c          # 반복 재가중(IRLS): 큰 잔차는 가중치 w &lt; 1
+        Hpp[j] += w * Jx.T @ Jx; gp[j] += w * Jx.T @ r
+        if i in fixed: continue                     # 고정한 카메라는 변수가 아님
+        Hcc[i] += w * Jc.T @ Jc; gc[i] += w * Jc.T @ r
+        Hcp[(i, j)] = w * Jc.T @ Jx
+    return Hcc, Hpp, Hcp, gc, gp, cost
+
+def solve_schur(Hcc, Hpp, Hcp, gc, gp, lam, free):
+    """슈어 보수로 카메라 증분을 먼저 풀고, 점 증분은 점마다 역대입"""
+    m, n = len(Hcc), len(Hpp)
+    idx = {c: k for k, c in enumerate(free)}
+    Hpp_inv = np.array([np.linalg.inv(H + lam * np.diag(np.diag(H)) + 1e-9 * np.eye(3)) for H in Hpp])   # 관측이 없는 점 대비
+    S = np.zeros((6 * len(free), 6 * len(free))); b = np.zeros(6 * len(free))
+    for c in free:
+        k = idx[c]; D = Hcc[c] + lam * np.diag(np.diag(Hcc[c]))
+        S[6*k:6*k+6, 6*k:6*k+6] += D; b[6*k:6*k+6] -= gc[c]
+    by_point = {}
+    for (i, j), W in Hcp.items(): by_point.setdefault(j, []).append((i, W))
+    for j, lst in by_point.items():
+        for i, Wi in lst:
+            ki = idx[i]; b[6*ki:6*ki+6] += Wi @ Hpp_inv[j] @ gp[j]
+            for k2, Wk in lst:
+                kk = idx[k2]; S[6*ki:6*ki+6, 6*kk:6*kk+6] -= Wi @ Hpp_inv[j] @ Wk.T
+    dc = np.linalg.solve(S, b).reshape(-1, 6)
+    dp = np.zeros((n, 3))
+    for j in range(n):
+        rhs = -gp[j]
+        for i, W in by_point.get(j, []): rhs = rhs - W.T @ dc[idx[i]]
+        dp[j] = Hpp_inv[j] @ rhs
+    full = np.zeros((m, 6))
+    for c in free: full[c] = dc[idx[c]]
+    return full, dp, S
+
+def apply(Rs, ts, P, dc, dp):
+    Rn, tn = Rs.copy(), ts.copy()
+    for i in range(len(Rs)):
+        dR = expSO3(dc[i, 3:]); Rn[i] = dR @ Rs[i]; tn[i] = dR @ ts[i] + dc[i, :3]
+    return Rn, tn, P + dp
+
+def bundle_adjust(Rs, ts, P, obs, fixed=(0, 1), iters=15, verbose=True, huber=None):
+    free = [c for c in range(len(Rs)) if c not in fixed]; lam = 1e-3
+    for it in range(iters):
+        Hcc, Hpp, Hcp, gc, gp, cost = build_normal(Rs, ts, P, obs, fixed, huber)
+        dc, dp, _ = solve_schur(Hcc, Hpp, Hcp, gc, gp, lam, free)
+        Rn, tn, Pn = apply(Rs, ts, P, dc, dp)
+        new = total_cost(Rn, tn, Pn, obs, huber)
+        if new &lt; cost: Rs, ts, P, lam = Rn, tn, Pn, lam / 10; tag = "수락"
+        else: lam *= 10; tag = "거절"
+        if verbose: print(f"  반복 {it + 1:2d}: 재투영 RMS {np.sqrt(min(new, cost) / len(obs)):8.4f} px  λ = {lam:.0e}  {tag}")
+        if abs(cost - new) &lt; 1e-9 * cost: break
+    return Rs, ts, P
+
+if __name__ == "__main__":
+    Rt, tt, Pt, obs = make_problem()
+    m, n = len(Rt), len(Pt)
+    print(f"카메라 {m}대, 점 {n}개, 관측 {len(obs)}개 → 잔차 {2 * len(obs)}개, 변수 6·{m} + 3·{n} = {6 * m + 3 * n}개")
+
+    # 1) 어느 카메라가 어느 점을 보았나 (점 0~39)
+    vis = np.zeros((m, n), bool)
+    for i, j, _ in obs: vis[i, j] = True
+    print("\n가시성 (행: 카메라, 열: 점 0~39, # = 관측)")
+    for i in range(m): print("  카메라", i, "".join("#" if v else "." for v in vis[i, :40]))
+
+    # 2) 게이지 자유도: 고정 없이 만든 H의 고윳값
+    Rs, ts, P = Rt.copy(), tt.copy(), Pt.copy()
+    for fixed in ((), (0,), (0, 1)):
+        free = [c for c in range(m) if c not in fixed]
+        Hcc, Hpp, Hcp, gc, gp, _ = build_normal(Rs, ts, P, obs, fixed)
+        N = 6 * len(free) + 3 * n; H = np.zeros((N, N)); idx = {c: k for k, c in enumerate(free)}
+        for c in free: H[6*idx[c]:6*idx[c]+6, 6*idx[c]:6*idx[c]+6] = Hcc[c]
+        o = 6 * len(free)
+        for j in range(n): H[o+3*j:o+3*j+3, o+3*j:o+3*j+3] = Hpp[j]
+        for (i, j), W in Hcp.items():
+            H[6*idx[i]:6*idx[i]+6, o+3*j:o+3*j+3] = W; H[o+3*j:o+3*j+3, 6*idx[i]:6*idx[i]+6] = W.T
+        ev = np.linalg.eigvalsh(H)
+        print(f"\n고정한 카메라 {list(fixed) if fixed else '없음'}: H 크기 {N}, 0에 가까운 고윳값(최대값의 1e-9 미만) {np.sum(ev &lt; ev[-1] * 1e-9)}개")
+        if fixed == (0, 1):
+            nz = np.count_nonzero(np.abs(H) &gt; 1e-12)
+            print(f"  H의 0 아닌 원소 비율 {nz / N**2 * 100:.1f}%")
+
+    # 3) 초깃값을 흔들고 번들 조정
+    Rs = np.array([expSO3(rng.normal(0, np.radians(2), 3)) @ R for R in Rt]); ts = tt + rng.normal(0, 0.1, tt.shape)
+    Rs[:2], ts[:2] = Rt[:2], tt[:2]                         # 게이지: 카메라 0, 1 고정
+    P = Pt + rng.normal(0, 0.2, Pt.shape)
+    print(f"\n초깃값: 회전 2°, 위치 10 cm, 점 20 cm 잡음 (카메라 0, 1은 참값으로 고정)")
+    print(f"  시작 재투영 RMS {np.sqrt(total_cost(Rs, ts, P, obs) / len(obs)):.2f} px,  참값에서의 RMS {np.sqrt(total_cost(Rt, tt, Pt, obs) / len(obs)):.4f} px")
+    Rs, ts, P = bundle_adjust(Rs, ts, P, obs)
+    re = max(rot_err(Rs[i], Rt[i]) for i in range(m))
+    pe = max(np.linalg.norm(-Rs[i].T @ ts[i] + Rt[i].T @ tt[i]) for i in range(m))
+    print(f"결과: 카메라 회전 오차 최대 {re:.3f}°, 위치 오차 최대 {pe * 100:.2f} cm, 점 위치 오차 평균 {np.linalg.norm(P - Pt, axis=1).mean() * 100:.2f} cm")</code></pre>
+<pre><code>카메라 6대, 점 80개, 관측 406개 → 잔차 812개, 변수 6·6 + 3·80 = 276개
+
+가시성 (행: 카메라, 열: 점 0~39, # = 관측)
+  카메라 0 ##..#.#.#.#.#####.##.######...######.##.
+  카메라 1 ##..#######.########.#######.###########
+  카메라 2 ###.####################################
+  카메라 3 ########################################
+  카메라 4 ######.###########..###.#######.########
+  카메라 5 ####.#.#.#.###.#.#..##.....####.#####..#
+
+고정한 카메라 없음: H 크기 276, 0에 가까운 고윳값(최대값의 1e-9 미만) 7개
+
+고정한 카메라 [0]: H 크기 270, 0에 가까운 고윳값(최대값의 1e-9 미만) 1개
+
+고정한 카메라 [0, 1]: H 크기 264, 0에 가까운 고윳값(최대값의 1e-9 미만) 0개
+  H의 0 아닌 원소 비율 15.0%
+
+초깃값: 회전 2°, 위치 10 cm, 점 20 cm 잡음 (카메라 0, 1은 참값으로 고정)
+  시작 재투영 RMS 28.88 px,  참값에서의 RMS 1.4119 px
+  반복  1: 재투영 RMS   1.6017 px  λ = 1e-04  수락
+  반복  2: 재투영 RMS   1.1206 px  λ = 1e-05  수락
+  반복  3: 재투영 RMS   1.1203 px  λ = 1e-06  수락
+  반복  4: 재투영 RMS   1.1203 px  λ = 1e-07  수락
+  반복  5: 재투영 RMS   1.1203 px  λ = 1e-08  수락
+결과: 카메라 회전 오차 최대 0.490°, 위치 오차 최대 7.72 cm, 점 위치 오차 평균 5.41 cm</code></pre>
+  <ul>
+    <li>가시성 표에서 가운데 카메라(2, 3)는 거의 모든 점을, 양 끝 카메라는 일부만 본다. 이 패턴이 그대로 H<sub>cp</sub>의 0 아닌 블록이다.</li>
+    <li>고정이 없으면 0 고윳값이 7개(7절)다. 이 숫자가 정확히 나오는지가 야코비안이 맞게 구현되었는지 확인하는 좋은 검사이기도 하다.</li>
+    <li>LM은 첫 반복에서 28.9 px를 1.6 px로 줄이고 둘째 반복에서 거의 수렴한다. 초깃값이 좋은 SLAM의 BA가 적은 반복으로 충분한 이유다.</li>
+  </ul>
+  <h3>2) 슈어 보수의 이득과 이상치</h3>
+<pre><code>import time
+import numpy as np
+from l10a import make_problem, bundle_adjust, build_normal, expSO3, rot_err, total_cost
+rng = np.random.default_rng(110)
+
+# 1) 슈어 보수가 줄여 주는 선형 방정식의 크기 (조립 시간은 빼고 푸는 시간만)
+print("정규 방정식을 그대로 풀 때와 슈어 보수로 풀 때 (카메라 m대, 점 n개)")
+for m, n in ((10, 500), (20, 1500)):
+    N = 6 * m + 3 * n
+    A = rng.normal(size=(N, N)); H = A @ A.T + N * np.eye(N)          # 같은 크기의 양의 정부호 행렬
+    t0 = time.perf_counter(); np.linalg.solve(H, rng.normal(size=N)); t_dense = time.perf_counter() - t0
+    blocks = rng.normal(size=(n, 3, 3)); blocks = blocks @ blocks.transpose(0, 2, 1) + 3 * np.eye(3)
+    S = rng.normal(size=(6 * m, 6 * m)); S = S @ S.T + 6 * m * np.eye(6 * m)
+    t0 = time.perf_counter(); np.linalg.inv(blocks); np.linalg.solve(S, rng.normal(size=6 * m)); t_schur = time.perf_counter() - t0
+    print(f"  m = {m:2d}, n = {n:4d}: 전체 {N:5d}x{N:&lt;5d} 풀기 {t_dense * 1000:8.1f} ms   |  "
+          f"3x3 역행렬 {n}개 + {6 * m}x{6 * m} 풀기 {t_schur * 1000:6.2f} ms")
+
+# 2) 이상치와 후버 커널
+Rt, tt, Pt, obs = make_problem(m=6, n=80)
+bad = rng.choice(len(obs), int(0.05 * len(obs)), replace=False)
+obs_o = [(i, j, rng.uniform([0, 0], [640, 480]) if k in bad else u) for k, (i, j, u) in enumerate(obs)]
+print(f"\n관측 {len(obs)}개 중 {len(bad)}개(5%)를 화면 안 무작위 위치로 바꿈")
+R0 = np.array([expSO3(rng.normal(0, np.radians(2), 3)) @ R for R in Rt]); t0_ = tt + rng.normal(0, 0.1, tt.shape)
+R0[:2], t0_[:2] = Rt[:2], tt[:2]; P0 = Pt + rng.normal(0, 0.2, Pt.shape)
+from l10a import residual_and_jac
+def report(name, Rs, ts, P, pts=None, ev=None):
+    pts = np.arange(len(Pt)) if pts is None else pts
+    re = max(rot_err(Rs[i], Rt[i]) for i in range(6))
+    pe = max(np.linalg.norm(-Rs[i].T @ ts[i] + Rt[i].T @ tt[i]) for i in range(6))
+    good = [o for k, o in enumerate(obs_o) if k not in set(bad)] if ev is None else ev
+    print(f"  {name:16s}: 카메라 회전 오차 최대 {re:6.3f}°, 위치 오차 최대 {pe * 100:6.2f} cm, "
+          f"점 오차 평균 {np.linalg.norm(P[pts] - Pt[pts], axis=1).mean() * 100:6.2f} cm, 남은 정상 관측의 재투영 RMS {np.sqrt(total_cost(Rs, ts, P, good) / len(good)):.3f} px")
+
+for name, hub in (("보통 최소제곱", None), ("후버 (δ = 2.45 px)", 2.45)):
+    Rs, ts, P = bundle_adjust(R0.copy(), t0_.copy(), P0.copy(), obs_o, huber=hub, verbose=False, iters=30)
+    report(name, Rs, ts, P)
+# 후버로 돌린 뒤 카이제곱 문턱(자유도 2, 95%: 5.991 σ²)을 넘는 관측을 빼고 다시 (ORB-SLAM 로컬 BA의 방식)
+keep = [o for o in obs_o if np.sum(residual_and_jac(Rs[o[0]], ts[o[0]], P[o[1]], o[2])[0] ** 2) &lt; 5.991]
+cnt = np.bincount([o[1] for o in keep], minlength=len(Pt))
+keep = [o for o in keep if cnt[o[1]] &gt;= 2]                    # 관측이 하나만 남은 점은 지도에서 뺌
+alive = np.where(cnt &gt;= 2)[0]
+bad_set = set(bad); removed = len(obs_o) - len(keep)
+true_out_removed = sum(1 for k, o in enumerate(obs_o) if k in bad_set and not any(o is q for q in keep))
+Rs, ts, P = bundle_adjust(Rs, ts, P, keep, verbose=False, iters=30)
+report("후버 → 제거 → 재최적화", Rs, ts, P, alive, keep)
+print(f"  제거한 관측 {removed}개 (그중 실제 이상치 {true_out_removed}개 / {len(bad)}개), 관측이 부족해 뺀 점 {len(Pt) - len(alive)}개")</code></pre>
+<pre><code>정규 방정식을 그대로 풀 때와 슈어 보수로 풀 때 (카메라 m대, 점 n개)
+  m = 10, n =  500: 전체  1560x1560  풀기     30.1 ms   |  3x3 역행렬 500개 + 60x60 풀기   0.26 ms
+  m = 20, n = 1500: 전체  4620x4620  풀기    415.9 ms   |  3x3 역행렬 1500개 + 120x120 풀기   0.68 ms
+
+관측 406개 중 20개(5%)를 화면 안 무작위 위치로 바꿈
+  보통 최소제곱         : 카메라 회전 오차 최대 45.698°, 위치 오차 최대 408.57 cm, 점 오차 평균 4888.80 cm, 남은 정상 관측의 재투영 RMS 29.196 px
+  후버 (δ = 2.45 px): 카메라 회전 오차 최대  0.504°, 위치 오차 최대   8.06 cm, 점 오차 평균  19.78 cm, 남은 정상 관측의 재투영 RMS 3.841 px
+  후버 → 제거 → 재최적화  : 카메라 회전 오차 최대  0.461°, 위치 오차 최대   7.80 cm, 점 오차 평균   7.27 cm, 남은 정상 관측의 재투영 RMS 1.051 px
+  제거한 관측 37개 (그중 실제 이상치 20개 / 20개), 관측이 부족해 뺀 점 3개</code></pre>
+  <ul>
+    <li>슈어 보수 쪽 시간은 정규 방정식 조립을 빼고 푸는 부분만 잰 것이다. 실제 구현에서는 조립(점마다 그 점을 본 카메라 쌍의 블록을 더하는 일)이 시간의 상당 부분을 차지한다.</li>
+    <li>이상치 5%만으로 보통 최소 제곱은 완전히 무너지고, 후버만으로는 일부 점이 끌려간 채 남는다. 커널, 제거, 재최적화의 세 단계가 함께 있어야 깨끗해진다.</li>
+  </ul>
+
+  <h2>15. 디버깅 체크리스트</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>증상</th><th>의심할 것</th></tr></thead>
+    <tbody>
+      <tr><td>첫 반복부터 비용이 늘기만 함</td><td>야코비안 부호나 순서(9강 12절), 섭동 방향과 업데이트 식 불일치</td></tr>
+      <tr><td>솔버가 특이 행렬 경고</td><td>게이지 미고정, 관측이 하나뿐인 점, 모든 관측이 한 카메라에만 있는 점</td></tr>
+      <tr><td>수렴 후 지도가 조금씩 돌거나 커짐</td><td>게이지를 잡지 않고 λ에 의존(7절)</td></tr>
+      <tr><td>몇 개의 점이 수백 m 밖으로 날아감</td><td>시차 부족한 점, 이상치 미제거, 깊이 음수 검사 누락</td></tr>
+      <tr><td>재투영 RMS는 작은데 궤적이 틀림</td><td>이상치를 정상으로 흡수, 스케일 모호성, 관측보다 변수가 많음(8절의 착시)</td></tr>
+      <tr><td>로컬 BA가 너무 느림</td><td>창이 큼, 점 소거(setMarginalized) 누락, 밀집 솔버 사용</td></tr>
+      <tr><td>후버를 켰는데도 결과가 끌려감</td><td>δ가 너무 큼, 제거 후 재최적화 단계 누락</td></tr>
+      <tr><td>쿼터니언 크기가 1에서 벗어남</td><td>매니폴드(로컬 파라미터화) 미지정</td></tr>
+    </tbody>
+  </table></div>
+  <p>야코비안을 의심할 때는 9강처럼 수치 미분과 비교하고, 게이지를 의심할 때는 작은 문제로 H의 고윳값을 찍어 0이 몇 개인지 세자. 단안에서 7개, 스테레오나 RGB-D에서 6개가 나와야 한다(스케일이 관측되므로).</p>
+
+  <h2>16. 핵심 정리</h2>
+  <ol class="sum">
+    <li>번들 조정은 모든 카메라 pose와 점 위치로 재투영 오차 제곱합을 최소화함 (최대 우도)</li>
+    <li>관측 하나의 야코비안은 카메라 블록 2×6과 점 블록 2×3만 0이 아님</li>
+    <li>H는 화살촉 구조: H<sub>cc</sub>, H<sub>pp</sub>는 블록 대각, H<sub>cp</sub>는 관측이 있는 곳만</li>
+    <li>슈어 보수 S = H<sub>cc</sub> − H<sub>cp</sub>H<sub>pp</sub>⁻¹H<sub>pc</sub>: 점을 소거하고 6m×6m만 풂, 점은 역대입</li>
+    <li>S는 공시성 그래프의 모양. 긴 궤적은 띠 행렬, 한 장소는 밀집</li>
+    <li>슈어 보수는 가우시안 정보 행렬의 주변화와 같음 (12강 마지널라이제이션)</li>
+    <li>단안 게이지 자유도 7(회전 3, 이동 3, 스케일 1). 카메라를 고정하거나 사전 정보로 잡음</li>
+    <li>LM으로 풀고, 최적점의 비용 기댓값은 σ²(잔차 수 − 변수 수)</li>
+    <li>후버(δ = √5.991σ) → 카이제곱 문턱으로 이상치 제거 → 재최적화</li>
+    <li>로컬 BA는 공시성 이웃만 풀고 나머지는 고정, 전역 BA는 루프 뒤 전체</li>
+    <li>g2o(정점·간선, setMarginalized), Ceres(자동 미분, SPARSE_SCHUR), GTSAM(인자 그래프, iSAM2)</li>
+  </ol>
+
+  <h2>17. 더 읽을거리</h2>
+  <ul>
+    <li>『Visual SLAM 14강』 9장 백엔드 1의 번들 조정 절과 g2o, Ceres 실습: 이 강의의 구조를 그대로 따라가며 BAL 데이터셋으로 실습함.</li>
+    <li>Triggs, McLauchlan, Hartley, Fitzgibbon, 「Bundle Adjustment: A Modern Synthesis」(2000): 번들 조정의 교과서적 정리. 게이지, 슈어 보수, 강건 비용이 모두 있음.</li>
+    <li>Agarwal 외, 「Bundle Adjustment in the Large」(2010): 대규모 BA와 반복 슈어 풀이. BAL 데이터셋의 출처.</li>
+    <li>Kümmerle 외, 「g2o: A General Framework for Graph Optimization」(2011).</li>
+    <li>Ceres Solver 문서의 "Bundle Adjustment" 튜토리얼과 "Solving Non-linear Least Squares" 장.</li>
+    <li>ORB-SLAM3 소스의 <code>Optimizer.cc</code>: <code>LocalBundleAdjustment</code>, <code>GlobalBundleAdjustemnt</code>(원문 철자 그대로), <code>PoseOptimization</code>을 차례로 읽으면 9~10강이 실제로 어떻게 쓰이는지 보임.</li>
+  </ul>
+  <p><b>다음 강 예고</b>: 파트 2의 기하 도구가 모두 갖춰졌다. 11강부터는 이것들을 조립해 실제로 움직이는 시스템을 만든다. 11강은 VO 프론트엔드로, 매 프레임 특징점을 추적하고(7강), 지도와 대응시켜 pose를 구하고(9강), 언제 새 키프레임을 만들지 결정하는 일, 그리고 단안 초기화의 전체 흐름(8강)을 다룬다.</p>
+
+  <h2>연습문제</h2>
+  <p>답을 아래 칸에 적어 두자. 적은 답은 이 브라우저에 저장되고, <b>답안 전체 복사</b>를 누르면 모든 답을 한 번에 복사할 수 있음. 해설은 11강이 열릴 때 이 페이지에 함께 추가됨. 1~4번은 필수, 5번은 도전 문제다.</p>
+  <div class="ex"><h4>문제 1 · 계산</h4><p>키프레임 10개, 점 2000개인 로컬 BA에서 점 하나가 평균 4개의 키프레임에서 관측된다. 첫 키프레임은 고정한다. (1) 관측 수, 잔차 수, 변수 수는? (2) H의 크기와 H에서 0이 아닌 원소 수(대칭인 양쪽 모두 셈)를 구하고 비율을 계산하자. (3) 슈어 보수 S의 크기는? 원래 문제와 비교해 밀집 촐레스키 기준 계산량(크기³/3)이 몇 배 줄어드는가?</p><label for="a1">내 답</label><textarea id="a1"></textarea></div>
+  <div class="ex"><h4>문제 2 · 개념</h4><p>(1) 슈어 보수로 카메라가 아니라 점을 소거하는 이유를 H의 블록 구조와 크기로 설명하자. (2) 모든 카메라가 모든 점을 보는 경우와 각 점을 이웃한 카메라 두세 대만 보는 경우, S의 모양이 어떻게 다르고 각각 어떤 선형 솔버가 어울리는가? (3) 카메라 사이에 휠 오도메트리 제약(연속한 두 pose 사이의 상대 변환 측정)을 추가하면 H의 어느 블록이 바뀌는가? 슈어 보수는 여전히 쓸 수 있는가?</p><label for="a2">내 답</label><textarea id="a2"></textarea></div>
+  <div class="ex"><h4>문제 3 · 계산</h4><p>다음 정규 방정식을 13절의 순서대로 슈어 보수로 풀자. 카메라 변수는 c, 점 변수는 p1, p2(모두 스칼라)다. S, 오른쪽 b, c, p1, p2를 차례로 구하고 첫 줄로 검산하자.</p>
+<pre><code>[ 8   2   1 ] [ c  ]   [ 4 ]
+[ 2   4   0 ] [ p1 ] = [ 2 ]
+[ 1   0   1 ] [ p2 ]   [ 1 ]</code></pre><label for="a3">내 답</label><textarea id="a3"></textarea></div>
+  <div class="ex"><h4>문제 4 · 함정</h4><p>단안 SLAM의 전역 BA를 직접 구현했는데, 아무 카메라도 고정하지 않았다. LM은 경고 없이 수렴하고 재투영 오차도 작다. 그런데 BA를 돌릴 때마다 지도 전체가 조금씩 회전하고, 여러 번 돌리면 지도의 크기가 서서히 변했다. 또 첫 카메라만 고정하자 회전 문제는 사라졌지만 크기 변화는 남았다. 각각의 원인을 설명하고, 크기 변화까지 없애는 방법을 두 가지 이상 제시하자.</p><label for="a4">내 답</label><textarea id="a4"></textarea></div>
+  <div class="ex"><h4>문제 5 · 도전</h4><p>(1) H가 양의 정부호이면 슈어 보수 S = B − EC⁻¹Eᵀ도 양의 정부호임을 보이자. 힌트: 임의의 x<sub>c</sub> ≠ 0에 대해 x<sub>p</sub> = −C⁻¹Eᵀx<sub>c</sub>로 둔 벡터 (x<sub>c</sub>, x<sub>p</sub>)로 H의 이차 형식을 계산하자. (2) 정보 행렬이 H인 가우시안 N(μ, H⁻¹)에서 점 변수를 적분해 없애면, 카메라 변수의 주변 분포의 정보 행렬이 S가 됨을 보이자. 힌트: 블록 행렬의 역행렬 공식에서 H⁻¹의 왼쪽 위 블록이 S⁻¹임을 이용하자. (3) (2)의 결과가 12강의 마지널라이제이션과 어떻게 이어지는지 한두 문장으로 적자.</p><label for="a5">내 답</label><textarea id="a5"></textarea></div>
+  <div class="bar"><button class="btn pri" id="copyAns" type="button">답안 전체 복사</button><label class="done"><input type="checkbox" id="doneChk"> 이 강의 완료로 표시</label><span class="flash" id="ansMsg"></span></div>
+
+  <nav class="pn" id="pn" aria-label="이전 다음 강의"></nav>
+</article>
+<aside class="toc" id="toc" aria-label="목차"></aside>
+</div>
+
+<footer class="band foot"><div class="in"><span>Visual SLAM 강의노트 · 진도와 답안은 이 브라우저에만 저장됨.</span><a href="../index.html">홈으로</a></div></footer>
+
+<script src="../assets/app.js"></script>
+<script src="../assets/lesson-10.js"></script>
+<script>{ window.SLAM.lessonPage(10); }</script>
+</body>
+</html>
