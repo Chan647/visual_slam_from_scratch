@@ -1,0 +1,593 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>6강 핀홀 카메라와 왜곡 · Visual SLAM 강의노트</title>
+<meta name="claude:search" content="Visual SLAM 강의노트 6강. 핀홀 카메라 모델, 내부 파라미터 K, 투영 행렬, 정규화 좌표와 역투영, optical frame 좌표 규약, 방사 왜곡과 접선 왜곡, 어안 모델, 왜곡 보정, 장정우(Zhang) 카메라 보정, 투영의 야코비안을 다루는 한국어 강의 페이지. 체커보드 투영 실험실, 손 계산 예제, numpy 보정 코드, 연습문제가 있음.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;700&family=Noto+Sans+KR:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-root="../">
+<header class="top"><div class="top-in">
+  <a class="logo" href="../index.html"><i></i>Visual SLAM 강의노트</a>
+  <nav class="menu" aria-label="주 메뉴"><a href="../index.html">홈</a><a href="../index.html#curriculum">커리큘럼</a><a href="../index.html#how">공부 방법</a><a href="lesson-05.html">5강</a><a href="lesson-06.html" aria-current="page">6강</a></nav>
+</div></header>
+
+<div class="doc">
+<article>
+  <p class="crumb"><a href="../index.html#curriculum">커리큘럼</a> › 파트 2 · 카메라 기하 › 6강</p>
+  <h1>핀홀 카메라와 왜곡</h1>
+  <p class="lede">파트 2의 첫 강의다. Visual SLAM의 측정은 결국 "어떤 3D 점이 이미지의 어느 픽셀에 찍혔는가"이므로, 3D 점을 픽셀로 바꾸는 함수, 즉 카메라 모델을 정확히 알아야 한다. 이 강의는 바늘구멍 하나로 상을 맺는 핀홀 모델에서 시작해 내부 파라미터 행렬 K, 외부 파라미터와 투영 행렬, 깊이를 잃는 역투영, 로봇과 카메라의 좌표축 규약을 차례로 정리함. 이어서 실제 렌즈가 만드는 왜곡과 그 보정, 그리고 5강의 최소제곱으로 카메라를 보정하는 장정우(Zhang) 방법까지 다룬다. 7강부터 10강까지의 모든 식이 이 강의의 투영 함수 위에 세워짐.</p>
+
+  <div class="goal">
+    <div><b>이 강의를 마치면</b><ul>
+      <li>3D 점이 픽셀이 되기까지의 네 단계를 식으로 적음</li>
+      <li>내부 파라미터 fx, fy, cx, cy의 의미와 단위를 설명함</li>
+      <li>투영 행렬 P = K[R | t]를 만들고 자유도를 셈</li>
+      <li>픽셀을 광선으로 되돌리는 역투영과 깊이의 모호성을 설명함</li>
+      <li>optical frame과 로봇 body frame의 축 차이를 변환함</li>
+      <li>방사 왜곡과 접선 왜곡의 식을 적고 반복법으로 보정함</li>
+      <li>장정우 방법의 닫힌 해와 LM 정밀화로 카메라를 보정함</li>
+      <li>투영 함수의 야코비안을 유도함</li>
+    </ul></div>
+    <div><b>준비물</b><p>1강의 강체 변환과 동차 좌표, 3강의 SO(3) exp, 5강의 가우스-뉴턴과 LM. 고등학교 수준의 닮은 삼각형.</p><b>예상 시간</b><p>읽기 2시간 30분, 예제와 코드 1시간 30분, 연습문제 1시간</p></div>
+  </div>
+
+  <div class="lab">
+    <div class="fig" role="img" aria-label="카메라 앞에 놓인 체커보드를 초점거리와 왜곡 계수에 따라 640 곱하기 480 이미지 위에 투영한 그림"><svg id="svg6"></svg></div>
+    <div class="panel">
+      <div class="res"><b>시야각</b><span class="big" id="fov6"></span></div>
+      <div class="ctl"><label for="f6">초점거리 f <output id="f6o"></output></label><input type="range" id="f6" min="200" max="900" step="10" value="450"></div>
+      <div class="ctl"><label for="k1">방사 왜곡 k1 <output id="k1o"></output></label><input type="range" id="k1" min="-0.45" max="0.35" step="0.01" value="0"></div>
+      <div class="ctl"><label for="k2">방사 왜곡 k2 <output id="k2o"></output></label><input type="range" id="k2" min="-0.1" max="0.2" step="0.01" value="0"></div>
+      <div class="ctl"><label for="z6">보드까지 거리 Z <output id="z6o"></output></label><input type="range" id="z6" min="0.5" max="3" step="0.1" value="1.2"></div>
+      <div class="ctl"><label for="tilt">보드 기울기 <output id="tilto"></output></label><input type="range" id="tilt" min="-60" max="60" step="1" value="25"></div>
+      <div class="bar" style="margin-top:0"><button class="btn" id="barrel6" type="button">술통형</button><button class="btn" id="pin6" type="button">실패형</button><button class="btn" id="wide6" type="button">광각</button><button class="btn" id="reset6" type="button">처음으로</button></div>
+    </div>
+  </div>
+  <div class="mats" id="mats6"></div>
+  <p class="cap">실험실: 80 cm × 60 cm 체커보드(한 칸 10 cm)를 카메라 앞 Z 거리에 두고 세로축으로 기울였다. 회색 점선은 왜곡이 없는 이상적인 핀홀 투영, 파란 선은 k1, k2를 가진 렌즈의 투영이다. 아래 칸에는 보드 오른쪽 위 코너(빨간 점)가 픽셀이 되는 네 단계가 숫자로 나옴(1절). f를 줄이면 시야각이 넓어지고 보드가 작아진다(3절). <b>술통형</b>은 k1 &lt; 0이라 화면 가장자리의 직선이 바깥으로 불룩하게, <b>실패형</b>은 k1 &gt; 0이라 안쪽으로 오목하게 휜다(7절). 기울기를 바꾸면 평행한 선이 한 점으로 모이는 원근 효과도 볼 수 있음. 왜곡 다항식이 접히는 반경 밖의 선은 그리지 않았다.</p>
+
+  <h2>1. 카메라가 하는 일</h2>
+  <h3>3D에서 2D로</h3>
+  <p>카메라는 3차원 세계의 점을 2차원 이미지의 픽셀로 옮기는 장치다. 이 과정에서 정보 하나가 사라짐. 카메라에서 같은 방향에 있는 점들은 거리와 상관없이 모두 같은 픽셀에 찍히므로, 픽셀 하나만 보고는 그 점이 1 m 앞에 있었는지 10 m 앞에 있었는지 알 수 없다. 이 "깊이의 상실"이 Visual SLAM의 많은 어려움의 출발점이다. 8강과 9강에서 두 장 이상의 사진으로 깊이를 되찾고(삼각측량), 단안 SLAM에서는 전체 지도의 크기(스케일)를 끝내 알 수 없는 이유도 여기서 나온다.</p>
+
+  <h3>투영 파이프라인</h3>
+  <p>세계 좌표의 점 P<sub>w</sub>가 픽셀 (u, v)가 되는 과정은 네 단계로 나뉜다. 이 강의 전체가 이 네 줄을 하나씩 설명하는 일이다.</p>
+<pre><code>① 세계 → 카메라 좌표    P_c = R_cw P_w + t_cw              (1강의 강체 변환, 외부 파라미터)
+② 원근 나눗셈            (x, y) = (X_c / Z_c,  Y_c / Z_c)    (정규화 좌표, 깊이를 잃는 곳)
+③ 렌즈 왜곡              (x_d, y_d) = d(x, y)               (렌즈마다 다른 비선형 함수)
+④ 픽셀 좌표              u = fx·x_d + cx,   v = fy·y_d + cy  (내부 파라미터)</code></pre>
+  <p>①은 카메라가 어디에 있느냐에 따라 바뀌고(SLAM이 추정하는 값), ②~④는 카메라 자체의 성질이라 한 번 보정하면 고정된다. 이 구분이 중요함. SLAM 시스템은 보통 ②~④를 미리 알고 있다고 가정하고, ①의 pose와 P<sub>w</sub>의 위치를 함께 추정한다. 실험실 아래 칸의 ①~④가 바로 이 네 단계다.</p>
+
+  <h2>2. 핀홀 모델</h2>
+  <h3>바늘구멍 사진기</h3>
+  <p>빛이 들어오지 않는 상자의 한 면에 아주 작은 구멍을 뚫으면, 반대쪽 면에 바깥 풍경이 거꾸로 맺힌다. 물체의 각 점에서 나온 빛 중 구멍을 지나는 단 한 줄기만 상자 안에 닿기 때문이다. 이것이 핀홀(바늘구멍) 카메라이고, 구멍의 위치를 <b>광학 중심</b>(optical center), 구멍에서 상이 맺히는 면까지의 거리를 <b>초점거리</b> f라 한다. 실제 카메라는 구멍 대신 렌즈로 빛을 모으지만, 왜곡을 빼면 기하학적으로는 핀홀과 같이 행동한다.</p>
+
+  <h3>닮은 삼각형</h3>
+  <p>광학 중심을 원점, 카메라가 바라보는 방향을 Z축으로 두자. 점 P = (X, Y, Z)에서 나온 빛이 원점을 지나 뒤쪽 거리 f의 면에 닿는 점을 (x', y')라 하면, 닮은 삼각형에서</p>
+<pre><code>x' / f = −X / Z,     y' / f = −Y / Z           (음수: 상이 뒤집힘)</code></pre>
+  <p>부호를 없애려고 이미지 면을 원점 <b>앞쪽</b> 거리 f에 두었다고 생각하는 것이 관례다(가상 이미지 평면). 실제로 그런 면은 없지만 수학적으로 같은 상을 똑바로 얻을 수 있음. 그러면</p>
+<pre><code>x' = f X / Z,     y' = f Y / Z</code></pre>
+  <p>Z로 나눈다는 것이 핵심이다. 멀리 있는 물체는 작게 보이고, 평행한 선은 멀어질수록 한 점(소실점)으로 모인다. 실험실에서 보드를 기울이면 가까운 쪽 칸이 크고 먼 쪽 칸이 작아지는 것이 이 나눗셈 때문이다. 이 나눗셈 때문에 투영은 비선형 함수가 되고, 5강에서 배운 반복 최적화가 필요해짐.</p>
+
+  <h2>3. 픽셀 좌표와 내부 파라미터</h2>
+  <h3>미터에서 픽셀로</h3>
+  <p>이미지 센서는 작은 감광 소자(픽셀)들의 격자다. 위의 x'는 센서 위의 길이(미터)이므로 픽셀 번호로 바꿔야 함. 두 가지를 해 줘야 한다.</p>
+  <ul>
+    <li><b>단위 변환</b>: 픽셀 한 칸의 크기(pixel pitch)가 ρ m라면 x'/ρ 칸이 된다. 가로와 세로의 픽셀 크기가 다를 수 있으니 따로 둔다.</li>
+    <li><b>원점 이동</b>: 이미지의 픽셀 좌표는 왼쪽 위 모서리가 (0, 0)이고, 광축이 센서와 만나는 점(주점, principal point)은 대략 이미지 가운데에 있다. 그 위치 (cx, cy)만큼 옮긴다.</li>
+  </ul>
+<pre><code>u = (f/ρ_x) · X/Z + cx = fx · X/Z + cx
+v = (f/ρ_y) · Y/Z + cy = fy · Y/Z + cy</code></pre>
+  <p>fx = f/ρ<sub>x</sub>는 <b>픽셀 단위의 초점거리</b>다. 렌즈의 초점거리(mm)와 센서 크기를 따로 알 필요 없이, 이 둘을 합친 값 하나만 있으면 됨. 예를 들어 초점거리 4 mm 렌즈에 픽셀 크기 3 μm 센서라면 fx = 4 / 0.003 ≈ 1333 px이다. 보정(9절)으로 얻는 것도 mm가 아니라 이 픽셀 단위 값이다.</p>
+
+  <h3>내부 파라미터 행렬 K</h3>
+  <p>1강의 동차 좌표로 쓰면 투영이 행렬 곱 하나와 나눗셈 하나가 된다.</p>
+<pre><code>    [ u ]   [ fx   s   cx ] [ X ]           [ fx  s  cx ]
+Z · [ v ] = [  0   fy  cy ] [ Y ]       K = [  0  fy cy ]
+    [ 1 ]   [  0   0    1 ] [ Z ]           [  0  0   1 ]</code></pre>
+  <p>s는 픽셀 격자의 두 축이 직각이 아닐 때 생기는 비틀림(skew)인데, 요즘 센서에서는 사실상 0이라 대부분 0으로 둔다. 남는 네 값 fx, fy, cx, cy가 <b>내부 파라미터</b>(intrinsics)다. 정사각 픽셀이면 fx ≈ fy이고, cx, cy는 이미지 크기의 절반 근처지만 렌즈 조립 오차 때문에 몇~수십 픽셀 벗어나는 것이 보통이다.</p>
+
+  <h3>초점거리와 시야각</h3>
+  <p>이미지 가로 폭이 W 픽셀이면 가장자리 픽셀은 광축에서 W/2만큼 떨어져 있으므로, 가로 시야각(FOV)은</p>
+<pre><code>FOV = 2 · atan( (W/2) / fx )</code></pre>
+  <p>640 픽셀 폭에서 fx = 450이면 약 71°, fx = 300이면 94°, fx = 900이면 39°다. f가 작으면 넓게(광각), 크면 좁고 크게(망원) 본다. 실험실의 f 슬라이더로 확인해 보자. SLAM에는 넓은 시야가 유리함. 한 장에 더 많은 특징점이 들어오고, 빠르게 돌아도 이전 장면과 겹치는 부분이 남기 때문이다. 대신 광각일수록 왜곡이 커져서 7절의 모델이 중요해진다.</p>
+
+  <h2>4. 외부 파라미터와 투영 행렬</h2>
+  <h3>P = K [R | t]</h3>
+  <p>파이프라인의 ①까지 합쳐 왜곡이 없는 경우를 쓰면</p>
+<pre><code>Z_c [u, v, 1]ᵀ = K (R_cw P_w + t_cw) = K [R_cw | t_cw] [P_w ; 1]
+
+P = K [R_cw | t_cw]       ← 3×4 투영 행렬(projection matrix)</code></pre>
+  <p>R<sub>cw</sub>, t<sub>cw</sub>는 세계 좌표를 카메라 좌표로 옮기는 변환 T<sub>cw</sub>, 즉 <b>외부 파라미터</b>(extrinsics)다. 1강에서 강조한 아래첨자 규칙을 다시 떠올리자. SLAM 코드가 저장하는 카메라 pose가 T<sub>wc</sub>(카메라가 세계의 어디에 있는가)라면 투영에는 그 역 T<sub>cw</sub> = T<sub>wc</sub>⁻¹을 써야 함. ORB-SLAM은 T<sub>cw</sub>를, VINS-Mono와 OpenVINS는 T<sub>wc</sub>(또는 IMU의 pose)를 주로 저장하니 코드를 읽을 때마다 확인하자.</p>
+
+  <h3>자유도 세기</h3>
+  <p>P는 원소가 12개지만 전체에 상수를 곱해도 같은 투영을 주므로(동차 좌표) 자유도는 11이다. K가 5(skew 포함), R이 3, t가 3으로 합이 11이라 정확히 맞는다. 그래서 알려진 3D 점 6개 이상(점 하나가 식 2개)이 있으면 P를 선형으로 구하고(DLT), 그것을 K와 [R | t]로 분해할 수 있음(RQ 분해). 이 방법은 9강의 PnP와 이번 강의 9절의 보정에서 다시 나온다.</p>
+
+  <h2>5. 정규화 좌표와 역투영</h2>
+  <h3>정규화 좌표</h3>
+  <p>K⁻¹을 픽셀에 곱하면 내부 파라미터의 영향이 사라진 좌표가 나옴.</p>
+<pre><code>[x, y, 1]ᵀ = K⁻¹ [u, v, 1]ᵀ,     x = (u − cx)/fx,   y = (v − cy)/fy</code></pre>
+  <p>이것이 파이프라인 ②의 <b>정규화 좌표</b>(normalized image coordinates)이고, 초점거리가 1인 가상 카메라의 이미지 평면 Z = 1 위의 점이다. 8강의 필수 행렬, 9강의 PnP 등 많은 알고리즘은 픽셀 대신 정규화 좌표를 입력으로 받는다. 카메라마다 다른 K를 먼저 벗겨 내면, 그 뒤의 기하는 모든 카메라에서 같아지기 때문이다.</p>
+
+  <h3>역투영: 픽셀은 광선이다</h3>
+  <p>픽셀 하나를 3D로 되돌리면 점이 아니라 광학 중심에서 나가는 반직선(광선)이 된다.</p>
+<pre><code>P_c(λ) = λ · [x, y, 1]ᵀ,    λ &gt; 0          (λ = Z: 깊이)
+bearing f = [x, y, 1]ᵀ / |[x, y, 1]|        (단위 방향 벡터)</code></pre>
+  <p>깊이 λ를 다른 정보로 알아야만 점이 하나로 정해진다. RGB-D 카메라나 스테레오는 깊이를 직접 재고(10절), 단안 카메라는 여러 장에서 같은 점의 광선이 만나는 곳을 찾는다(9강 삼각측량). 단위 벡터 f로 쓰는 표현을 <b>bearing vector</b>라 하고, 시야각이 180°에 가까운 어안 렌즈에서는 Z = 1 평면이 무한히 넓어져 쓸 수 없으므로 bearing vector가 기본 표현이 된다. OpenGV 같은 기하 라이브러리가 bearing vector를 입력으로 받는 이유다.</p>
+  <div class="note"><b>스케일 모호성:</b> 장면 전체와 카메라 이동을 모두 2배로 키워도 모든 픽셀이 그대로다. P<sub>c</sub>가 2배가 되어도 X/Z, Y/Z는 변하지 않기 때문이다. 그래서 단안 카메라만으로는 지도의 절대 크기를 알 수 없음. 5강 10절의 게이지 자유도 7개 중 마지막 하나가 이것이다. 스테레오, 깊이 센서, IMU(14강), 바퀴 오도메트리처럼 미터를 아는 센서가 있어야 스케일이 정해진다.</div>
+
+  <h2>6. optical frame과 좌표축 규약</h2>
+  <p>카메라 좌표계의 축 방향에도 규약이 있음. 컴퓨터 비전에서는 <b>optical frame</b>을 쓴다.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>규약</th><th>x</th><th>y</th><th>z</th><th>쓰는 곳</th></tr></thead>
+    <tbody>
+      <tr><td>optical frame</td><td>오른쪽</td><td>아래</td><td>앞(광축)</td><td>OpenCV, ORB-SLAM, 이 강의의 모든 투영 식</td></tr>
+      <tr><td>ROS body (REP 103)</td><td>앞</td><td>왼쪽</td><td>위</td><td>로봇 몸체, base_link, 라이다</td></tr>
+      <tr><td>OpenGL 카메라</td><td>오른쪽</td><td>위</td><td>뒤</td><td>그래픽스, 일부 렌더러</td></tr>
+    </tbody>
+  </table></div>
+  <p>optical frame에서 y가 아래인 이유는 이미지의 v 픽셀 좌표가 아래로 증가하기 때문이다. 그래야 u = fx·X/Z + cx, v = fy·Y/Z + cy가 부호 없이 성립함. 로봇의 body frame에서 optical frame으로 가는 회전은 다음과 같다.</p>
+<pre><code>optical의 축을 body 좌표로 적은 열들:
+x_opt = 오른쪽 = −y_body,   y_opt = 아래 = −z_body,   z_opt = 앞 = x_body
+
+R_body_optical = [ 0   0   1 ]       P_body = R_body_optical · P_optical
+                 [−1   0   0 ]
+                 [ 0  −1   0 ]</code></pre>
+  <p>ROS에서는 같은 카메라에 <code>camera_link</code>(body 규약)와 <code>camera_color_optical_frame</code>(optical 규약)을 둘 다 두고, 둘 사이에 위 회전을 고정 변환으로 넣는 것이 관례다(REP 103, 105). 이미지 메시지의 <code>header.frame_id</code>는 반드시 optical frame이어야 함. 이 회전을 빠뜨리면 지도가 90°로 누워 있거나, 카메라가 앞으로 가는데 지도에서는 위로 올라가는 현상이 생긴다. 디버깅 체크리스트 1순위 항목이다.</p>
+
+  <h2>7. 렌즈 왜곡</h2>
+  <h3>왜 직선이 휘나</h3>
+  <p>바늘구멍은 빛이 너무 적게 들어와서, 실제 카메라는 렌즈로 많은 빛을 한 점에 모은다. 그런데 렌즈를 지나는 빛은 광축에서 멀수록 이상적인 핀홀 경로에서 조금씩 벗어나고, 그 결과 직선이 곡선으로 찍힌다. 이것이 <b>렌즈 왜곡</b>이다. 정밀한 SLAM에서 왜곡을 무시하면 화면 가장자리에서 수십 픽셀의 오차가 생김. 13절의 코드에서 k1 = −0.28인 렌즈의 가장자리 픽셀이 58 픽셀이나 밀려 있는 것을 보게 된다.</p>
+
+  <h3>방사 왜곡</h3>
+  <p>가장 큰 성분은 광축에서의 거리 r에만 의존하는 <b>방사 왜곡</b>(radial distortion)이다. 정규화 좌표 (x, y)에서 r² = x² + y²라 하면</p>
+<pre><code>x_d = x (1 + k1 r² + k2 r⁴ + k3 r⁶)
+y_d = y (1 + k1 r² + k2 r⁴ + k3 r⁶)</code></pre>
+  <ul>
+    <li><b>k1 &lt; 0, 술통형(barrel)</b>: 가장자리가 중심 쪽으로 당겨진다. 사각형이 술통처럼 부풀어 보임. 광각 렌즈와 대부분의 저가 카메라가 이쪽이다.</li>
+    <li><b>k1 &gt; 0, 실패형(pincushion)</b>: 가장자리가 바깥으로 밀려난다. 사각형의 변이 안쪽으로 오목해짐. 망원 렌즈에서 흔하다.</li>
+  </ul>
+  <p>헷갈리기 쉬운 점: 술통형에서 점은 안쪽으로 당겨지는데, 직선은 바깥으로 불룩해 보임. 직선의 가운데(중심에 가까운 곳)보다 양 끝(멀리 있는 곳)이 더 많이 당겨지기 때문이다. 실험실의 술통형 버튼에서 확인하자.</p>
+  <p>다항식에는 한계가 있음. r이 커지면 1 + k1r² + …가 음수가 되거나, r<sub>d</sub> = r(1 + k1r² + …)가 다시 줄어드는(접히는) 반경이 생긴다. 그 밖에서는 모델이 의미가 없으므로, 보정 데이터가 닿지 않은 화면 구석에서 왜곡 모델을 믿으면 안 됨. 실험실은 접히는 반경 밖의 선을 그리지 않는다.</p>
+
+  <h3>접선 왜곡</h3>
+  <p>렌즈가 센서와 완벽하게 평행하게 조립되지 않으면 <b>접선 왜곡</b>(tangential distortion)이 생긴다.</p>
+<pre><code>x_d += 2 p1 x y + p2 (r² + 2x²)
+y_d += p1 (r² + 2y²) + 2 p2 x y</code></pre>
+  <p>보통 방사 왜곡보다 훨씬 작고(p1, p2가 10⁻³ 정도), 값이 작게 나오면 0으로 고정하는 것이 오히려 안정적일 때도 있다. 방사와 접선을 합친 모델을 Brown-Conrady 모델이라 하고, OpenCV는 계수를 <b>(k1, k2, p1, p2, k3)</b> 순서로 저장함. k3가 마지막에 있는 순서가 특이하니 다른 도구와 주고받을 때 주의하자. ROS의 <code>CameraInfo</code>는 이 모델을 <code>plumb_bob</code>이라 부른다.</p>
+
+  <h3>어안 렌즈와 다른 모델들</h3>
+  <p>시야각이 120°를 넘는 어안(fisheye) 렌즈는 위의 다항식으로 잘 표현되지 않는다. 대신 광축과 광선 사이의 각도 θ로 왜곡을 적는다.</p>
+<pre><code>θ = atan(r)
+θ_d = θ (1 + k1 θ² + k2 θ⁴ + k3 θ⁶ + k4 θ⁸)        (OpenCV fisheye, Kannala-Brandt 모델)
+x_d = (θ_d / r) x,    y_d = (θ_d / r) y</code></pre>
+  <p>ORB-SLAM3는 핀홀 + Brown-Conrady와 Kannala-Brandt(KB8) 두 모델을 지원하고, Basalt와 VINS-Fusion은 UCM, EUCM, Double Sphere 같은 모델도 쓴다. 모델 이름은 많지만 하는 일은 모두 같음. "광선 방향 ↔ 픽셀"을 오가는 함수와 그 야코비안을 제공하는 것이다. 그래서 잘 짠 SLAM 코드는 카메라 모델을 <code>project()</code>, <code>unproject()</code>, <code>jacobian()</code>을 가진 인터페이스로 분리해 둠. ORB-SLAM3의 <code>GeometricCamera</code> 클래스가 그 예다(15강).</p>
+
+  <h2>8. 왜곡 보정</h2>
+  <h3>정방향은 쉽고 역방향은 어렵다</h3>
+  <p>정규화 좌표 → 왜곡된 좌표(정방향)는 위 식에 대입하면 끝이다. 그런데 SLAM에서 실제로 필요한 것은 반대 방향임. 이미지에서 검출한 특징점은 왜곡된 픽셀이고, 그것을 왜곡 없는 정규화 좌표로 되돌려야 8강, 9강의 기하를 쓸 수 있다. 다항식의 역함수는 닫힌 식이 없으므로 반복법으로 푼다.</p>
+<pre><code>x_d를 알 때 x 구하기 (고정점 반복, OpenCV undistortPoints의 방식)
+x ← x_d
+반복:  x ← ( x_d − 접선항(x) ) / (1 + k1 r² + k2 r⁴ + k3 r⁶),    r² = |x|²</code></pre>
+  <p>왜곡이 작으면 몇 번 만에 수렴하지만, 화면 구석이나 왜곡이 큰 렌즈에서는 수십 번이 필요함. 13절 코드에서 모서리 픽셀이 1회에 23 px, 5회에 0.3 px, 10회에 0.002 px의 왕복 오차를 보이는 것을 확인하자. OpenCV의 기본 반복 횟수(5회)로는 광각 렌즈 구석에서 오차가 남을 수 있어서, 필요하면 <code>cv::TermCriteria</code>를 넘겨 반복을 늘린다. 5강의 가우스-뉴턴으로 풀어도 된다.</p>
+
+  <h3>점만 보정할까, 이미지 전체를 보정할까</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>방식</th><th>방법</th><th>장점</th><th>단점</th></tr></thead>
+    <tbody>
+      <tr><td>특징점만 보정</td><td>원본 이미지에서 특징 검출 후 점 좌표만 undistortPoints</td><td>빠름, 원본 픽셀 정보 보존</td><td>왜곡된 이미지에서 특징 모양이 찌그러짐</td></tr>
+      <tr><td>이미지 전체 보정</td><td>initUndistortRectifyMap으로 맵을 한 번 만든 뒤 매 장 remap</td><td>이후 처리가 모두 핀홀이라 단순</td><td>보간으로 화질 저하, 가장자리 손실, 계산 비용</td></tr>
+    </tbody>
+  </table></div>
+  <p>ORB-SLAM은 원본 이미지에서 특징을 뽑고 점만 보정하는 방식을, 스테레오 매칭처럼 픽셀 단위로 비교해야 하는 처리는 이미지 전체를 보정(정류, rectification)하는 방식을 쓴다. 이미지 전체를 보정할 때는 새 이미지의 K를 정해야 하는데, OpenCV의 <code>getOptimalNewCameraMatrix(alpha)</code>는 alpha = 0이면 검은 빈 곳이 없게 잘라 내고, alpha = 1이면 원본 픽셀을 하나도 버리지 않는 대신 검은 테두리가 생기게 K를 정해 준다. 보정된 이미지를 쓰는 다음 단계에는 원래 K가 아니라 이 새 K를 넘겨야 함.</p>
+
+  <h2>9. 카메라 보정</h2>
+  <h3>무엇을 하는가</h3>
+  <p>카메라 보정(calibration)은 K와 왜곡 계수를 구하는 일이다. 크기를 정확히 아는 패턴(체커보드, 원 격자, AprilTag 보드)을 여러 각도에서 찍고, 패턴 코너의 3D 위치(보드 위에서는 Z = 0)와 이미지에서 검출한 픽셀 위치를 대응시켜 최소제곱 문제를 푼다. 미지수는 내부 파라미터와 왜곡 계수, 그리고 사진마다의 보드 pose다.</p>
+<pre><code>min  Σ_장 i Σ_코너 j  | u_ij − π( K, d, T_i, X_j ) |²          π: 1절의 투영 파이프라인</code></pre>
+  <p>5강에서 본 그대로의 비선형 최소제곱이고, 문제는 좋은 초깃값이다. 장정우(Zhang Zhengyou)가 2000년에 제안한 방법은 왜곡을 무시한 닫힌 해로 초깃값을 만들고 LM으로 정밀화한다. OpenCV의 <code>calibrateCamera</code>, MATLAB 보정 도구, ROS의 <code>camera_calibration</code>이 모두 이 방법이다.</p>
+
+  <h3>1단계: 호모그래피</h3>
+  <p>보드 위의 점은 Z = 0이므로 투영 행렬의 셋째 열이 사라진다.</p>
+<pre><code>s [u, v, 1]ᵀ = K [r1 r2 r3 t] [X, Y, 0, 1]ᵀ = K [r1 r2 t] [X, Y, 1]ᵀ = H [X, Y, 1]ᵀ</code></pre>
+  <p>H = K[r1 r2 t]는 평면에서 이미지로 가는 3×3 <b>호모그래피</b>다. 점 대응 4개 이상이면 DLT(선형 방정식 + SVD)로 구할 수 있음. 8강의 8점 알고리즘과 같은 기법이고, 좌표를 평균 0, 크기 √2로 정규화한 뒤 풀어야 수치적으로 안정적이다(Hartley 정규화).</p>
+
+  <h3>2단계: 닫힌 해</h3>
+  <p>r1, r2는 회전 행렬의 두 열이라 서로 수직이고 길이가 같다. H = [h1 h2 h3]라 하면 r1 = λK⁻¹h1, r2 = λK⁻¹h2이므로</p>
+<pre><code>h1ᵀ B h2 = 0,      h1ᵀ B h1 = h2ᵀ B h2,       B = K⁻ᵀ K⁻¹</code></pre>
+  <p>B는 대칭이라 미지수가 6개(상수배를 빼면 5개)이고, 사진 한 장이 식 두 개를 준다. 그래서 사진 3장 이상이면 B를 선형으로 구하고, B에서 K를 꺼낼 수 있음(skew를 0으로 고정하면 2장으로도 가능). 그다음 장마다 r1, r2, t를 K⁻¹H에서 구하고, 잡음 때문에 회전 행렬이 아니게 된 [r1 r2 r1×r2]를 SVD로 가장 가까운 회전 행렬로 고친다.</p>
+
+  <h3>3단계: LM 정밀화</h3>
+  <p>닫힌 해는 왜곡을 무시했고 잡음에 약하므로, 이것을 초깃값으로 위의 전체 비용을 LM으로 최소화한다. 변수는 내부 4개 + 왜곡 2~5개 + 사진마다 6개(회전 3, 이동 3)다. 13절 코드는 10장으로 66개 변수를 푼다. 결과의 질은 <b>재투영 RMS 오차</b>로 판단하는데, 코너 검출 잡음 수준(대략 0.1~0.3 px)까지 내려가면 잘 된 것이다. 1 px을 넘으면 무엇인가 잘못된 것이니 아래 습관을 점검하자.</p>
+  <div class="warn"><b>좋은 보정을 위한 습관:</b>
+    <ul>
+      <li>보드를 화면 구석구석까지, 다양한 기울기(±45° 정도)로 찍는다. 정면 사진만 있으면 초점거리와 거리가 구분되지 않고(둘 다 크기만 바꾸므로), 가운데만 있으면 가장자리 왜곡을 모른다.</li>
+      <li>초점과 줌을 고정한다. 오토포커스는 초점거리를 바꾸므로 보정값이 무의미해짐.</li>
+      <li>흔들림 없는 사진, 평평하고 단단한 보드를 쓴다. 종이를 책상에 붙이면 휘어 있을 수 있음.</li>
+      <li>20~50장 정도를 쓰고, 재투영 오차가 유난히 큰 사진은 빼고 다시 돌린다.</li>
+      <li>결과의 표준편차(5강의 H⁻¹)를 확인한다. 13절 코드처럼 fx의 표준편차가 1~2 px 수준이면 괜찮다.</li>
+    </ul>
+  </div>
+  <p>카메라와 IMU, 카메라와 다른 카메라 사이의 외부 파라미터를 함께 구할 때는 Kalibr가 표준 도구다. 14강의 VIO에서 다시 만남.</p>
+
+  <h2>10. 실제 카메라에서 더 알아 둘 것</h2>
+  <h3>스테레오와 RGB-D</h3>
+  <p>평행하게 놓은 두 카메라(기준선 b)로 같은 점을 보면, 왼쪽과 오른쪽 이미지의 u 좌표 차이(시차, disparity) d로 깊이를 바로 계산할 수 있음.</p>
+<pre><code>Z = fx · b / d</code></pre>
+  <p>fx = 450 px, b = 0.12 m인 스테레오에서 d = 18 px이면 Z = 3 m다. 시차 측정에 0.5 px 오차가 있으면 3 m에서 약 8 cm, 10 m에서는 시차가 5.4 px라 약 1 m의 오차가 생긴다. 깊이 오차가 거리의 제곱에 비례해 커지므로(dZ = Z²/(f b) · dd), 스테레오는 가까운 곳에서만 정확하다. RGB-D 카메라(RealSense, Kinect)는 적외선 패턴이나 빛의 비행 시간으로 깊이를 재서 컬러 이미지에 맞춰 준다. 둘 다 5절의 깊이 모호성과 스케일 문제를 하드웨어로 풀어 주는 셈이다.</p>
+
+  <h3>롤링 셔터와 노출</h3>
+  <ul>
+    <li><b>롤링 셔터</b>: 저가 CMOS 센서는 이미지를 위에서 아래로 한 줄씩 순서대로 읽는다. 카메라가 빠르게 움직이면 위쪽 줄과 아래쪽 줄이 서로 다른 pose에서 찍혀 기둥이 기울어 보임. 전역 셔터(global shutter) 카메라를 쓰거나, 줄마다 pose를 보간하는 모델이 필요하다. EuRoC 같은 SLAM 데이터셋이 전역 셔터 카메라를 쓰는 이유다.</li>
+    <li><b>자동 노출</b>: 밝기가 프레임마다 바뀌면 픽셀 밝기를 직접 비교하는 직접법(DSO 등)이 크게 흔들린다. 특징점 방식은 비교적 강하지만, 가능하면 노출을 고정하거나 노출 시간을 함께 기록해 광도 보정을 하자.</li>
+    <li><b>해상도 변경</b>: 이미지를 줄이거나 자르면 K도 바뀜(연습문제 4). 보정할 때와 같은 해상도, 같은 설정으로 쓰는 것이 원칙이다.</li>
+  </ul>
+
+  <h2>11. 투영의 야코비안</h2>
+  <p>9강의 PnP와 10강의 번들 조정은 재투영 오차를 pose와 3D 점으로 미분해야 한다. 5강 7절의 연쇄 법칙으로 나누면, 그 첫 조각이 카메라 좌표 점 P<sub>c</sub> = (X, Y, Z)에 대한 픽셀의 미분이다. 왜곡이 없을 때</p>
+<pre><code>u = fx X/Z + cx,   v = fy Y/Z + cy
+
+∂(u, v)/∂(X, Y, Z) = [ fx/Z    0     −fx X/Z² ]
+                     [  0     fy/Z   −fy Y/Z² ]</code></pre>
+  <p>세 열의 의미를 보자. 점을 옆으로 움직이면(X) 픽셀은 fx/Z만큼 움직이므로 멀리 있는 점일수록 둔감하다. 점을 앞뒤로 움직이면(Z) 화면 중심에 있는 점(X = 0)은 픽셀이 변하지 않음. 이것이 정면에 있는 점의 깊이를 한 장으로 알기 어려운 이유를 미분으로 보여 준다. 여기에 3강의 섭동 야코비안 ∂P<sub>c</sub>/∂δξ = [I, −P<sub>c</sub><sup>∧</sup>]를 곱하면 pose에 대한 2×6 야코비안이, R<sub>cw</sub>를 곱하면 3D 점에 대한 2×3 야코비안이 나온다. 이 조립은 9강에서 완성함. 왜곡이 있으면 ∂(x<sub>d</sub>, y<sub>d</sub>)/∂(x, y)라는 2×2 조각이 하나 더 끼어든다.</p>
+
+  <h2>12. 손으로 풀어보는 예제</h2>
+  <p>13절 코드와 같은 카메라로 점 하나를 손으로 투영해 보자. fx = fy = 450, cx = 320, cy = 240, k1 = −0.28, k2 = 0.07, p1 = 0.001, p2 = −0.0005이고, 카메라 좌표의 점은 P = (0.6, −0.3, 2.0) m다.</p>
+<pre><code>② 정규화      x = 0.6/2 = 0.3,   y = −0.3/2 = −0.15
+               r² = 0.09 + 0.0225 = 0.1125
+
+③ 방사 배율   1 + k1 r² + k2 r⁴ = 1 − 0.28·0.1125 + 0.07·0.012656
+              = 1 − 0.03150 + 0.00089 = 0.96939
+   접선 x     2 p1 x y + p2 (r² + 2x²) = 2·0.001·(−0.045) − 0.0005·0.2925 = −0.00024
+   접선 y     p1 (r² + 2y²) + 2 p2 x y = 0.001·0.1575 + 2·(−0.0005)·(−0.045) = 0.00020
+   x_d = 0.3·0.96939 − 0.00024 = 0.29058
+   y_d = −0.15·0.96939 + 0.00020 = −0.14521
+
+④ 픽셀        u = 450·0.29058 + 320 = 450.76
+              v = 450·(−0.14521) + 240 = 174.66
+
+왜곡이 없었다면 (u, v) = (450·0.3 + 320, 450·(−0.15) + 240) = (455.0, 172.5)
+차이 √(4.24² + 2.16²) = 4.76 px</code></pre>
+  <p>술통형 왜곡(k1 &lt; 0) 때문에 점이 중심 쪽으로 약 3% 당겨졌다. 화면 중심에서 145 px 정도 떨어진 점인데도 5 px 가까이 차이가 나니, 왜곡을 무시하면 특징점 기반 pose 추정이 크게 틀어짐을 알 수 있다. 같은 점에서 투영의 야코비안(11절, 왜곡 무시)은</p>
+<pre><code>fx/Z = 225,   −fx X/Z² = −450·0.6/4 = −67.5,   −fy Y/Z² = 450·0.3/4 = 33.75
+
+J = [ 225    0    −67.5 ]
+    [  0    225    33.75]</code></pre>
+  <p>점을 1 cm 옆으로 옮기면 2.25 px, 1 cm 멀리 보내면 u는 0.675 px 줄고 v는 0.34 px 늘어난다(중심 쪽으로 다가감). 옆 방향이 깊이 방향보다 3배 이상 민감하다는 것이 숫자로 보인다.</p>
+
+  <h2>13. 코드로 확인하기</h2>
+  <h3>1) 투영, 왜곡, 역왜곡</h3>
+  <p>12절의 계산을 확인하고, 화면 위치별 왜곡 크기와 역왜곡 반복의 수렴을 본다.</p>
+<pre><code>import numpy as np
+
+# 내부 파라미터와 왜곡 계수 (640x480, 시야각 약 70도)
+fx, fy, cx, cy = 450.0, 450.0, 320.0, 240.0
+k1, k2, p1, p2 = -0.28, 0.07, 0.001, -0.0005
+K = np.array([[fx, 0, cx], [0, fy, cy], [0, 0, 1]])
+
+def distort(xn):
+    """정규화 좌표(x, y) -&gt; 왜곡된 정규화 좌표. 방사 k1, k2 + 접선 p1, p2"""
+    x, y = xn[..., 0], xn[..., 1]
+    r2 = x * x + y * y
+    rad = 1 + k1 * r2 + k2 * r2 * r2
+    xd = x * rad + 2 * p1 * x * y + p2 * (r2 + 2 * x * x)
+    yd = y * rad + p1 * (r2 + 2 * y * y) + 2 * p2 * x * y
+    return np.stack([xd, yd], -1)
+
+def project(Pc):
+    """카메라 좌표 3D 점 -&gt; 픽셀"""
+    xn = Pc[..., :2] / Pc[..., 2:3]
+    xd = distort(xn)
+    return np.stack([fx * xd[..., 0] + cx, fy * xd[..., 1] + cy], -1)
+
+def undistort_points(uv, iters=10):
+    """픽셀 -&gt; 왜곡 없는 정규화 좌표. 고정점 반복 (OpenCV undistortPoints와 같은 방식)"""
+    xd = np.stack([(uv[..., 0] - cx) / fx, (uv[..., 1] - cy) / fy], -1)
+    x = xd.copy()
+    for _ in range(iters):
+        r2 = (x ** 2).sum(-1)
+        rad = 1 + k1 * r2 + k2 * r2 * r2
+        dx = 2 * p1 * x[..., 0] * x[..., 1] + p2 * (r2 + 2 * x[..., 0] ** 2)
+        dy = p1 * (r2 + 2 * x[..., 1] ** 2) + 2 * p2 * x[..., 0] * x[..., 1]
+        x = np.stack([(xd[..., 0] - dx) / rad, (xd[..., 1] - dy) / rad], -1)
+    return x
+
+# 1) 한 점 투영을 단계별로
+P = np.array([0.6, -0.3, 2.0])
+xn = P[:2] / P[2]
+xd = distort(xn)
+uv_ideal = K[:2, :2] @ xn + K[:2, 2]
+uv = project(P)
+print("카메라 좌표 P      =", P)
+print("정규화 좌표 (x, y) =", np.round(xn, 4), "  r =", round(float(np.hypot(*xn)), 4))
+print("왜곡 후 (xd, yd)   =", np.round(xd, 4))
+print("왜곡 없는 픽셀     =", np.round(uv_ideal, 2))
+print("실제 픽셀          =", np.round(uv, 2), "  차이", round(float(np.linalg.norm(uv - uv_ideal)), 2), "px")
+
+# 2) 화면 위치별 왜곡 크기
+print("\n화면 중심에서의 거리별 왜곡 (픽셀)")
+for u in [320, 400, 480, 560, 630]:
+    q = np.array([[u, 240.0]])
+    xu = undistort_points(q)[0]
+    ideal = np.array([fx * xu[0] + cx, fy * xu[1] + cy])
+    print(f"  관측 u = {u:3d}  -&gt;  왜곡 없는 u = {ideal[0]:7.2f}   이동 {ideal[0] - u:6.2f}")
+
+# 3) 역왜곡 반복의 수렴
+q = np.array([[630.0, 470.0]])
+print("\n모서리 픽셀 (630, 470) 역왜곡: 반복 횟수별 왕복 오차")
+for it in [1, 2, 3, 5, 10, 20]:
+    x = undistort_points(q, it)
+    back = project(np.array([x[0, 0], x[0, 1], 1.0]))
+    print(f"  {it:2d}회  왕복 오차 {np.linalg.norm(back - q[0]):.2e} px")
+
+# 4) 시야각과 초점거리
+for f in [300, 450, 900]:
+    print(f"f = {f} px -&gt; 가로 시야각 {2 * np.degrees(np.arctan(320 / f)):.1f} 도")</code></pre>
+<pre><code>카메라 좌표 P      = [ 0.6 -0.3  2. ]
+정규화 좌표 (x, y) = [ 0.3  -0.15]   r = 0.3354
+왜곡 후 (xd, yd)   = [ 0.2906 -0.1452]
+왜곡 없는 픽셀     = [455.  172.5]
+실제 픽셀          = [450.76 174.66]   차이 4.76 px
+
+화면 중심에서의 거리별 왜곡 (픽셀)
+  관측 u = 320  -&gt;  왜곡 없는 u =  320.00   이동   0.00
+  관측 u = 400  -&gt;  왜곡 없는 u =  400.74   이동   0.74
+  관측 u = 480  -&gt;  왜곡 없는 u =  486.23   이동   6.23
+  관측 u = 560  -&gt;  왜곡 없는 u =  583.31   이동  23.31
+  관측 u = 630  -&gt;  왜곡 없는 u =  687.73   이동  57.73
+
+모서리 픽셀 (630, 470) 역왜곡: 반복 횟수별 왕복 오차
+   1회  왕복 오차 2.33e+01 px
+   2회  왕복 오차 8.39e+00 px
+   3회  왕복 오차 2.93e+00 px
+   5회  왕복 오차 3.41e-01 px
+  10회  왕복 오차 1.52e-03 px
+  20회  왕복 오차 2.99e-08 px
+f = 300 px -&gt; 가로 시야각 93.7 도
+f = 450 px -&gt; 가로 시야각 70.8 도
+f = 900 px -&gt; 가로 시야각 39.1 도</code></pre>
+  <ul>
+    <li>첫 블록은 12절 손 계산과 일치한다.</li>
+    <li>화면 중심에서 80 px(u = 400) 떨어진 곳의 왜곡은 0.7 px뿐이지만, 310 px(u = 630)에서는 58 px다. 방사 왜곡이 r³ 이상으로 커지기 때문에 가장자리로 갈수록 급격히 커짐. 특징점이 가장자리에 많을수록 왜곡 보정의 정확도가 중요하다.</li>
+    <li>모서리 픽셀의 역왜곡은 반복마다 오차가 약 3분의 1씩 줄어드는 선형 수렴이다. 5강의 가우스-뉴턴으로 풀면 훨씬 빨리 수렴하지만, 고정점 반복은 단순해서 널리 쓰인다.</li>
+  </ul>
+
+  <h3>2) 장정우 방법으로 카메라 보정</h3>
+  <p>9 × 6 코너, 한 칸 25 mm 체커보드를 10장 찍은 합성 데이터로 9절의 세 단계를 그대로 구현한다. 코너 검출 잡음은 축마다 0.2 px다. 야코비안은 5강 7절의 중앙 차분으로 구했음.</p>
+<pre><code>import numpy as np
+rng = np.random.default_rng(6)
+
+# 참값: 640x480 카메라
+K_true = np.array([[460.0, 0, 330.0], [0, 455.0, 236.0], [0, 0, 1]])
+dist_true = np.array([-0.25, 0.08])                   # k1, k2
+
+def expSO3(w):
+    th = np.linalg.norm(w)
+    if th &lt; 1e-12: return np.eye(3)
+    a = w / th; A = np.array([[0, -a[2], a[1]], [a[2], 0, -a[0]], [-a[1], a[0], 0]])
+    return np.eye(3) + np.sin(th) * A + (1 - np.cos(th)) * A @ A
+
+def project(K, d, R, t, Pw):
+    Pc = Pw @ R.T + t
+    x = Pc[:, :2] / Pc[:, 2:3]
+    r2 = (x ** 2).sum(1, keepdims=True)
+    x = x * (1 + d[0] * r2 + d[1] * r2 ** 2)
+    return x @ K[:2, :2].T + K[:2, 2]
+
+# 체커보드: 9x6 내부 코너, 한 칸 25 mm, 보드 평면 Z = 0
+gx, gy = np.meshgrid(np.arange(9), np.arange(6))
+board = np.stack([gx.ravel() * 0.025, gy.ravel() * 0.025, np.zeros(54)], 1)
+board -= [0.1, 0.0625, 0]
+
+# 여러 각도에서 찍은 보드 사진 10장 (코너 검출 잡음 0.2 px)
+views = []
+for i in range(10):
+    R = expSO3(rng.uniform(-0.5, 0.5, 3))
+    t = np.array([rng.uniform(-0.05, 0.05), rng.uniform(-0.04, 0.04), rng.uniform(0.35, 0.55)])
+    uv = project(K_true, dist_true, R, t, board) + rng.normal(0, 0.2, (54, 2))
+    views.append(uv)
+
+# 1) 장마다 호모그래피 H (DLT, 좌표 정규화)
+def homography(X, uv):
+    def norm(p):
+        m, s = p.mean(0), np.sqrt(2) / np.linalg.norm(p - p.mean(0), axis=1).mean()
+        return np.array([[s, 0, -s * m[0]], [0, s, -s * m[1]], [0, 0, 1]])
+    T1, T2 = norm(X), norm(uv)
+    a = (np.c_[X, np.ones(len(X))] @ T1.T)
+    b = (np.c_[uv, np.ones(len(uv))] @ T2.T)
+    A = []
+    for (x, y, _), (u, v, _) in zip(a, b):
+        A.append([-x, -y, -1, 0, 0, 0, u * x, u * y, u])
+        A.append([0, 0, 0, -x, -y, -1, v * x, v * y, v])
+    H = np.linalg.svd(np.array(A))[2][-1].reshape(3, 3)
+    H = np.linalg.inv(T2) @ H @ T1
+    return H / H[2, 2]
+
+Hs = [homography(board[:, :2], uv) for uv in views]
+
+# 2) Zhang의 닫힌 해: B = K^-T K^-1 의 6개 원소를 선형으로
+def vij(H, i, j):
+    h = H.T
+    return np.array([h[i, 0] * h[j, 0], h[i, 0] * h[j, 1] + h[i, 1] * h[j, 0], h[i, 1] * h[j, 1],
+                     h[i, 2] * h[j, 0] + h[i, 0] * h[j, 2], h[i, 2] * h[j, 1] + h[i, 1] * h[j, 2], h[i, 2] * h[j, 2]])
+V = np.vstack([np.vstack([vij(H, 0, 1), vij(H, 0, 0) - vij(H, 1, 1)]) for H in Hs])
+b = np.linalg.svd(V)[2][-1]
+B11, B12, B22, B13, B23, B33 = b
+v0 = (B12 * B13 - B11 * B23) / (B11 * B22 - B12 ** 2)
+lam = B33 - (B13 ** 2 + v0 * (B12 * B13 - B11 * B23)) / B11
+alpha = np.sqrt(lam / B11)
+beta = np.sqrt(lam * B11 / (B11 * B22 - B12 ** 2))
+u0 = -B13 * alpha ** 2 / lam
+K0 = np.array([[alpha, 0, u0], [0, beta, v0], [0, 0, 1]])   # 비틀림(skew)은 0으로 둠
+print("닫힌 해 K (왜곡 무시):")
+print(np.round(K0, 1))
+
+# 장마다 외부 파라미터 초깃값: [r1 r2 t] = K^-1 H
+def pose_from_H(K, H):
+    M = np.linalg.inv(K) @ H
+    s = 1 / np.linalg.norm(M[:, 0])
+    r1, r2, t = s * M[:, 0], s * M[:, 1], s * M[:, 2]
+    U, _, Vt = np.linalg.svd(np.c_[r1, r2, np.cross(r1, r2)])
+    return U @ Vt, t
+
+# 3) 전체 비선형 최적화 (LM): 내부 4 + 왜곡 2 + 장마다 6
+def logSO3(R):
+    c = np.clip((np.trace(R) - 1) / 2, -1, 1); th = np.arccos(c)
+    if th &lt; 1e-9: return np.zeros(3)
+    return th / (2 * np.sin(th)) * np.array([R[2, 1] - R[1, 2], R[0, 2] - R[2, 0], R[1, 0] - R[0, 1]])
+
+x = [K0[0, 0], K0[1, 1], K0[0, 2], K0[1, 2], 0.0, 0.0]
+for H in Hs:
+    R, t = pose_from_H(K0, H); x += list(logSO3(R)) + list(t)
+x = np.array(x)
+
+def residual(x):
+    K = np.array([[x[0], 0, x[2]], [0, x[1], x[3]], [0, 0, 1]]); d = x[4:6]
+    out = []
+    for i, uv in enumerate(views):
+        p = x[6 + 6 * i: 12 + 6 * i]
+        out.append((project(K, d, expSO3(p[:3]), p[3:], board) - uv).ravel())
+    return np.concatenate(out)
+
+def jac(x, h=1e-6):                                  # 중앙 차분 (회전은 log 좌표라 덧셈으로 충분)
+    J = np.zeros((len(residual(x)), len(x)))
+    for j in range(len(x)):
+        e = np.zeros(len(x)); e[j] = h
+        J[:, j] = (residual(x + e) - residual(x - e)) / (2 * h)
+    return J
+
+lam_lm = 1e-3
+r = residual(x)
+print(f"\n초기 재투영 RMS {np.sqrt((r ** 2).mean() * 2):.3f} px")
+for it in range(30):
+    J = jac(x); Hm = J.T @ J; g = J.T @ r
+    while True:
+        dx = np.linalg.solve(Hm + lam_lm * np.diag(np.diag(Hm)), -g)
+        rn = residual(x + dx)
+        if rn @ rn &lt; r @ r:
+            x, r, lam_lm = x + dx, rn, lam_lm / 3; break
+        lam_lm *= 2
+    if np.linalg.norm(dx) &lt; 1e-8: break
+print(f"LM {it + 1}회 후 재투영 RMS {np.sqrt((r ** 2).mean() * 2):.3f} px  (코너 잡음 축마다 0.2 px면 이상적 값 0.28 px)")
+print("추정  fx fy cx cy =", np.round(x[:4], 2), "  k1 k2 =", np.round(x[4:6], 4))
+print("참값  fx fy cx cy =", [460.0, 455.0, 330.0, 236.0], "  k1 k2 =", dist_true.tolist())
+cov = np.linalg.inv(J.T @ J) * (r @ r) / (len(r) - len(x))
+print("표준편차 fx fy cx cy =", np.round(np.sqrt(np.diag(cov))[:4], 2))</code></pre>
+<pre><code>닫힌 해 K (왜곡 무시):
+[[472.8   0.  328.6]
+ [  0.  471.4 239. ]
+ [  0.    0.    1. ]]
+
+초기 재투영 RMS 0.741 px
+LM 16회 후 재투영 RMS 0.272 px  (코너 잡음 축마다 0.2 px면 이상적 값 0.28 px)
+추정  fx fy cx cy = [461.05 455.74 330.55 237.41]   k1 k2 = [-0.2523  0.0769]
+참값  fx fy cx cy = [460.0, 455.0, 330.0, 236.0]   k1 k2 = [-0.25, 0.08]
+표준편차 fx fy cx cy = [1.68 1.63 1.5  1.25]</code></pre>
+  <ul>
+    <li>왜곡을 무시한 닫힌 해는 fx를 13 px 정도 크게 잡았다. 술통형 왜곡이 코너들을 안쪽으로 당겨 놓은 것을 "초점거리가 다르다"로 설명하려 했기 때문이다.</li>
+    <li>LM 정밀화 후 재투영 RMS가 0.27 px로, 코너 잡음만으로 나올 수 있는 이상적인 값(√2 × 0.2 ≈ 0.28 px)과 같은 수준이다. 더 줄일 수 없는 지점까지 맞췄다는 뜻이다.</li>
+    <li>추정값과 참값의 차이(fx 1 px, cy 1.4 px)가 마지막 줄의 표준편차(1.3~1.7 px)와 비슷한 크기다. 5강에서 말한 "수렴 후 H⁻¹이 공분산"이 실제로 맞는 크기를 주는 것을 확인할 수 있음.</li>
+  </ul>
+
+  <h3>C++ (OpenCV): 보정, 투영, 역왜곡</h3>
+  <p>실무에서는 OpenCV 함수 몇 개로 같은 일을 한다. 각 함수가 이 강의의 어느 절에 해당하는지 주석으로 달아 두었다.</p>
+<pre><code>#include &lt;opencv2/calib3d.hpp&gt;
+
+// 9절: 장정우 보정. objPts는 장마다 보드 코너의 3D 좌표(Z = 0), imgPts는 검출한 픽셀
+cv::Mat K, dist;                         // dist = (k1, k2, p1, p2, k3)
+std::vector&lt;cv::Mat&gt; rvecs, tvecs;       // 장마다 보드 pose (회전 벡터, 이동)
+double rms = cv::calibrateCamera(objPts, imgPts, cv::Size(640, 480), K, dist, rvecs, tvecs);
+std::cout &lt;&lt; "재투영 RMS " &lt;&lt; rms &lt;&lt; " px\n";
+
+// 1절: 3D 점을 픽셀로 (외부 파라미터 + 왜곡 + K)
+std::vector&lt;cv::Point2f&gt; uv;
+cv::projectPoints(pts3d, rvec, tvec, K, dist, uv);
+
+// 8절: 특징점만 역왜곡. P를 생략하면 정규화 좌표, P = K면 왜곡 없는 픽셀
+std::vector&lt;cv::Point2f&gt; xn;
+cv::undistortPoints(kps, xn, K, dist, cv::noArray(), cv::noArray(),
+                    cv::TermCriteria(cv::TermCriteria::COUNT | cv::TermCriteria::EPS, 20, 1e-8));
+
+// 8절: 이미지 전체 보정. 맵은 한 번만 만들고 매 장 remap
+cv::Mat newK = cv::getOptimalNewCameraMatrix(K, dist, cv::Size(640, 480), 0.0);
+cv::Mat map1, map2;
+cv::initUndistortRectifyMap(K, dist, cv::Mat(), newK, cv::Size(640, 480), CV_16SC2, map1, map2);
+cv::remap(img, imgUndist, map1, map2, cv::INTER_LINEAR);   // 이후 처리에는 newK를 씀</code></pre>
+  <p>Eigen으로 SLAM 코드를 짤 때는 11절의 야코비안과 함께 투영 함수를 직접 쓰는 경우가 많다.</p>
+<pre><code>// 카메라 좌표 점 -&gt; 픽셀, 그리고 2x3 야코비안 (왜곡 없음)
+Eigen::Vector2d project(const Eigen::Vector3d&amp; Pc, double fx, double fy, double cx, double cy,
+                        Eigen::Matrix&lt;double, 2, 3&gt;* J = nullptr) {
+  const double iz = 1.0 / Pc.z();
+  if (J) *J &lt;&lt; fx * iz, 0, -fx * Pc.x() * iz * iz,
+                0, fy * iz, -fy * Pc.y() * iz * iz;
+  return { fx * Pc.x() * iz + cx, fy * Pc.y() * iz + cy };
+}</code></pre>
+
+  <h2>14. 디버깅 체크리스트</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>증상</th><th>의심할 것</th></tr></thead>
+    <tbody>
+      <tr><td>지도가 90° 누워 있거나 움직임 축이 뒤바뀜</td><td>optical frame과 body frame 회전 누락(6절)</td></tr>
+      <tr><td>투영한 점이 이미지 밖이나 정반대 위치</td><td>T<sub>cw</sub>와 T<sub>wc</sub> 혼동, Z &lt; 0인 점(카메라 뒤) 미처리</td></tr>
+      <tr><td>가운데는 맞는데 가장자리만 어긋남</td><td>왜곡 미보정, 계수 순서 오류(k3 위치), 어안 렌즈에 Brown 모델 사용</td></tr>
+      <tr><td>보정 RMS가 1 px 이상</td><td>보드 사진 다양성 부족, 흐린 사진, 보드 칸 크기 오입력, 휜 보드</td></tr>
+      <tr><td>보정마다 fx가 크게 다름</td><td>보드를 정면에서만 찍음, 오토포커스 켜짐</td></tr>
+      <tr><td>리사이즈 후 결과가 이상함</td><td>K를 같은 비율로 바꾸지 않음(연습문제 4)</td></tr>
+      <tr><td>undistort 결과가 검게 잘림</td><td>getOptimalNewCameraMatrix의 alpha, 새 K를 다음 단계에 전달했는지</td></tr>
+      <tr><td>빠르게 움직일 때만 정확도가 떨어짐</td><td>롤링 셔터, 모션 블러, 카메라와 IMU 시간 동기화</td></tr>
+    </tbody>
+  </table></div>
+  <p>카메라 모델을 처음 짜면 왕복 검사를 꼭 해 두자. 임의의 3D 점을 project한 뒤 unproject해서 같은 광선 방향이 나오는지, 반대로 임의의 픽셀을 unproject한 뒤 아무 깊이를 곱해 project해서 같은 픽셀이 나오는지 확인하는 것이다. 13절 코드의 역왜곡 수렴 검사가 그 예다.</p>
+
+  <h2>15. 핵심 정리</h2>
+  <ol class="sum">
+    <li>투영은 세계→카메라(외부), 원근 나눗셈, 왜곡, 픽셀 변환(내부)의 네 단계</li>
+    <li>핀홀: x = fX/Z. Z로 나누는 비선형성 때문에 원근 효과와 반복 최적화가 생김</li>
+    <li>K = [fx s cx; 0 fy cy; 0 0 1]. fx, fy는 픽셀 단위 초점거리, (cx, cy)는 주점</li>
+    <li>FOV = 2 atan(W/2 / fx). f가 작을수록 넓게 보고 왜곡이 큼</li>
+    <li>P = K[R<sub>cw</sub> | t<sub>cw</sub>]는 자유도 11. 투영에는 T<sub>cw</sub>를 씀</li>
+    <li>정규화 좌표 K⁻¹[u v 1]ᵀ에서 픽셀은 광선. 깊이는 다른 정보로 정해야 하고 단안은 스케일을 모름</li>
+    <li>optical frame은 x 오른쪽, y 아래, z 앞. 로봇 body frame과의 고정 회전을 빠뜨리지 않음</li>
+    <li>방사 왜곡 1 + k1r² + k2r⁴ + k3r⁶, 접선 왜곡 p1, p2. OpenCV 순서는 (k1, k2, p1, p2, k3)</li>
+    <li>역왜곡은 반복법. 광각일수록 반복을 늘림. 어안은 θ 기반 모델</li>
+    <li>장정우 보정: 호모그래피 → B = K⁻ᵀK⁻¹ 닫힌 해 → LM 정밀화. 목표 RMS는 0.1~0.3 px</li>
+    <li>∂(u,v)/∂(X,Y,Z) = [fx/Z 0 −fxX/Z²; 0 fy/Z −fyY/Z²]. 9강, 10강 야코비안의 첫 조각</li>
+  </ol>
+
+  <h2>16. 더 읽을거리</h2>
+  <ul>
+    <li>『Visual SLAM 14강』 5장 카메라와 이미지: 핀홀, 왜곡, 스테레오, RGB-D를 이 강의와 비슷한 순서로 다루고 OpenCV 예제가 있음.</li>
+    <li>Hartley, Zisserman, 『Multiple View Geometry in Computer Vision』 6장 카메라 모델, 7장 카메라 행렬 추정: 투영 행렬, DLT, RQ 분해의 표준 교과서.</li>
+    <li>Zhang, 「A Flexible New Technique for Camera Calibration」(2000): 9절의 원 논문. 짧고 읽기 쉬우니 직접 보는 것을 권함.</li>
+    <li>OpenCV 문서 「Camera Calibration and 3D Reconstruction」: 계수 순서, 어안 모델, 각 함수의 좌표 규약이 정리돼 있음.</li>
+    <li>Usenko 외, 「The Double Sphere Camera Model」(2018): 어안 카메라 모델들(KB, UCM, EUCM, Double Sphere)을 비교한 논문.</li>
+    <li>ROS REP 103, REP 105: 로봇 좌표축과 optical frame 규약.</li>
+  </ul>
+  <p><b>다음 강 예고</b>: 이제 3D 점이 어느 픽셀에 찍히는지 알게 됐다. 그런데 이미지에서 "같은 3D 점이 찍힌 픽셀"을 두 장 사이에서 어떻게 찾을까? 7강은 이미지에서 다시 찾기 쉬운 점(특징점)을 고르는 FAST, 그 주변을 숫자로 요약하는 ORB 디스크립터, 그리고 두 장 사이의 매칭과 잘못된 매칭(이상치)을 다룬다.</p>
+
+  <h2>연습문제</h2>
+  <p>답을 아래 칸에 적어 두자. 적은 답은 이 브라우저에 저장되고, <b>답안 전체 복사</b>를 누르면 모든 답을 한 번에 복사할 수 있음. 해설은 7강이 열릴 때 이 페이지에 함께 추가됨. 1~4번은 필수, 5번은 도전 문제다.</p>
+  <div class="ex"><h4>문제 1 · 계산</h4><p>fx = fy = 500, cx = 320, cy = 240이고 왜곡이 없는 카메라가 있다. (1) 카메라 좌표의 점 (0.4, 0.2, 2.5) m의 픽셀 좌표를 구하자. (2) 같은 방향으로 거리를 두 배로 한 점 (0.8, 0.4, 5.0)의 픽셀은? (3) 픽셀 (420, 190)에 찍힌 점의 깊이가 3 m라면 카메라 좌표의 3D 위치는? (4) 이 카메라의 가로 시야각은?</p><label for="a1">내 답</label><textarea id="a1"></textarea></div>
+  <div class="ex"><h4>문제 2 · 개념</h4><p>로봇 base_link(x 앞, y 왼쪽, z 위)에 카메라가 앞을 보도록 달려 있고, 둘의 원점은 같다고 하자. optical frame에서 (0, 0, 2), 즉 카메라 정면 2 m에 있는 점은 base_link에서 어디인가? optical frame에서 (0.5, −0.3, 2)인 점은? 이 회전을 빠뜨리고 optical 좌표를 그대로 base_link 좌표로 쓰면 지도가 어떻게 보일지 설명하자.</p><label for="a2">내 답</label><textarea id="a2"></textarea></div>
+  <div class="ex"><h4>문제 3 · 계산</h4><p>fx = fy = 400, cx = 320, cy = 240, k1 = −0.2(다른 계수는 0)인 카메라에서 정규화 좌표 (0.5, 0)의 점은 몇 번 픽셀에 찍히는가? 왜곡이 없을 때와 몇 픽셀 차이인가? 또 이 방사 왜곡 모델이 접히는(r<sub>d</sub>가 r에 대해 더 이상 증가하지 않는) 반경 r을 구하고, 그 반경이 640 × 480 이미지 안에 들어오는지 판단하자.</p><label for="a3">내 답</label><textarea id="a3"></textarea></div>
+  <div class="ex"><h4>문제 4 · 함정</h4><p>640 × 480에서 보정한 결과가 fx = fy = 450, cx = 322, cy = 238, k1 = −0.28이다. (1) 같은 카메라를 1280 × 960으로 바꿔 쓰면 K와 k1은 어떻게 바뀌나? (2) 640 × 480 이미지의 가운데 400 × 300 영역만 잘라 쓰면? (3) 동료가 "해상도가 바뀌어도 K는 카메라 고유의 값이니 그대로 쓰면 된다"고 말했다. 어디가 틀렸는가?</p><label for="a4">내 답</label><textarea id="a4"></textarea></div>
+  <div class="ex"><h4>문제 5 · 도전</h4><p>(1) 9절의 두 식 h1ᵀBh2 = 0, h1ᵀBh1 = h2ᵀBh2를 r1, r2의 성질에서 유도하자. (2) skew를 포함하면 사진이 최소 몇 장 필요하고, skew = 0으로 고정하면 몇 장인가? (3) 모든 사진에서 보드를 정확히 정면(보드 평면이 이미지 평면과 평행)으로만 찍으면 왜 fx와 보드까지의 거리를 구분할 수 없는지 설명하자.</p><label for="a5">내 답</label><textarea id="a5"></textarea></div>
+  <div class="bar"><button class="btn pri" id="copyAns" type="button">답안 전체 복사</button><label class="done"><input type="checkbox" id="doneChk"> 이 강의 완료로 표시</label><span class="flash" id="ansMsg"></span></div>
+
+  <nav class="pn" id="pn" aria-label="이전 다음 강의"></nav>
+</article>
+<aside class="toc" id="toc" aria-label="목차"></aside>
+</div>
+
+<footer class="band foot"><div class="in"><span>Visual SLAM 강의노트 · 진도와 답안은 이 브라우저에만 저장됨.</span><a href="../index.html">홈으로</a></div></footer>
+
+<script src="../assets/app.js"></script>
+<script src="../assets/lesson-06.js"></script>
+<script>{ window.SLAM.lessonPage(6); }</script>
+</body>
+</html>
