@@ -14,7 +14,7 @@ window.SLAM = (() => {
     { n: 10, p: 2, t: "번들 조정", s: "번들 조정", d: "재투영 오차, 희소 구조, 슈어 보수", open: true },
     { n: 11, p: 3, t: "VO 프론트엔드", s: "VO", d: "키프레임, 트래킹, 초기화", open: true },
     { n: 12, p: 3, t: "백엔드와 포즈 그래프", s: "백엔드", d: "슬라이딩 윈도우, 마지널라이제이션, 포즈 그래프", open: true },
-    { n: 13, p: 3, t: "루프 클로저", s: "루프 클로저", d: "BoW, place recognition, 전역 최적화" },
+    { n: 13, p: 3, t: "루프 클로저", s: "루프 클로저", d: "BoW, place recognition, 전역 최적화", open: true },
     { n: 14, p: 3, t: "VIO", s: "VIO", d: "IMU 사전적분, 느슨한 결합과 강한 결합" },
     { n: 15, p: 3, t: "ORB-SLAM3 코드 리딩", s: "ORB-SLAM3", d: "스레드 구조, 아틀라스, 실데이터 실행" }
   ];
