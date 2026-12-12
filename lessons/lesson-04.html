@@ -13,7 +13,7 @@
 <body data-root="../">
 <header class="top"><div class="top-in">
   <a class="logo" href="../index.html"><i></i>Visual SLAM 강의노트</a>
-  <nav class="menu" aria-label="주 메뉴"><a href="../index.html">홈</a><a href="../index.html#curriculum">커리큘럼</a><a href="../index.html#how">공부 방법</a><a href="lesson-03.html">3강</a><a href="lesson-04.html" aria-current="page">4강</a></nav>
+  <nav class="menu" aria-label="주 메뉴"><a href="../index.html">홈</a><a href="../index.html#curriculum">커리큘럼</a><a href="../index.html#how">공부 방법</a><a href="lesson-03.html">3강</a><a href="lesson-04.html" aria-current="page">4강</a><a href="lesson-05.html">5강</a></nav>
 </div></header>
 
 <div class="doc">
@@ -565,7 +565,7 @@ void kfStep(Vector2d&amp; x, Matrix2d&amp; P, double z,
   <p><b>다음 강 예고</b>: 8절에서 MAP 추정이 가중 최소제곱이 된다는 것을 봤음. 5강에서는 이 최소제곱을 실제로 푸는 방법을 다룬다. 야코비안을 쌓아 정규방정식을 만들고, 가우스-뉴턴과 레벤버그-마쿼트로 반복하며, 이상치를 줄이는 로버스트 커널까지 본다. 3강의 섭동 모델과 이 강의의 정보 행렬이 한 식 안에서 만나는 강의다.</p>
 
   <h2>연습문제</h2>
-  <p>답을 아래 칸에 적어 두자. 적은 답은 이 브라우저에 저장되고, <b>답안 전체 복사</b>를 누르면 모든 답을 한 번에 복사할 수 있음. 해설은 5강이 열릴 때 이 페이지에 함께 추가됨. 1~4번은 필수, 5번은 도전 문제다.</p>
+  <p>답을 아래 칸에 적어 두자. 적은 답은 이 브라우저에 저장되고, <b>답안 전체 복사</b>를 누르면 모든 답을 한 번에 복사할 수 있음. 해설은 이 절 아래에 접어 두었으니, 먼저 풀어 본 뒤 펼쳐 보자. 1~4번은 필수, 5번은 도전 문제다.</p>
   <div class="ex"><h4>문제 1 · 개념</h4><p>로봇이 믿는 위치가 원점이고 공분산이 Σ = diag(4, 0.25) [m²]이다. 측정 A = (2, 0)과 측정 B = (0, 1)은 원점에서의 유클리드 거리가 각각 2 m, 1 m다. 두 측정의 마할라노비스 거리 제곱을 구하고, 2차원 95% 게이트(5.991)로 판정해 보자. 유클리드 거리로 판정했을 때와 결론이 어떻게 다른지 설명하자.</p><label for="a1">내 답</label><textarea id="a1"></textarea></div>
   <div class="ex"><h4>문제 2 · 계산</h4><p>공분산 Σ = [[3, 1], [1, 3]]의 고윳값과 고유벡터를 구하고, 1σ 오차 타원의 장축 방향(각도)과 두 반지름을 적어 보자. 이 타원이 좌표축에 대해 기울어진 이유를 비대각 성분과 연결해 설명하자. 실험실에서 σa, σb, 회전을 맞춰 같은 타원을 만들어 봐도 좋음.</p><label for="a2">내 답</label><textarea id="a2"></textarea></div>
   <div class="ex"><h4>문제 3 · 계산</h4><p>11절 예제를 이어서 세 번째 스텝(u = 1, z<sub>3</sub> = 3.1)을 계산해 보자. 그리고 Q = 0.5, R = 0.5가 계속될 때 P⁻와 K가 수렴하는 값을 구해 보자. 힌트: 수렴하면 P⁻<sub>k+1</sub> = P⁻<sub>k</sub>이므로 P⁻ = (1 − K)P⁻ + Q, K = P⁻/(P⁻ + R)을 연립하면 됨.</p><label for="a3">내 답</label><textarea id="a3"></textarea></div>
@@ -573,6 +573,53 @@ void kfStep(Vector2d&amp; x, Matrix2d&amp; P, double z,
   <div class="ex"><h4>문제 5 · 도전</h4><p>(1) 1차원 측정 z<sub>i</sub> = x + v<sub>i</sub>, v<sub>i</sub> ~ N(0, σ<sub>i</sub>²) (i = 1, …, n)가 있을 때, 8절처럼 음의 로그 우도를 최소화해 x의 ML 추정이 7절의 정보 가중 평균과 같음을 보이자. (2) 사전 분포 x ~ N(x̄, σ<sub>0</sub>²)를 더한 MAP 추정은 어떻게 바뀌는가? (3) 9절의 칼만 갱신에서 H = I일 때 K = P⁻(P⁻ + R)⁻¹이 되고, 이것이 7절의 이득 형태와 같음을 확인하자.</p><label for="a5">내 답</label><textarea id="a5"></textarea></div>
   <div class="bar"><button class="btn pri" id="copyAns" type="button">답안 전체 복사</button><label class="done"><input type="checkbox" id="doneChk"> 이 강의 완료로 표시</label><span class="flash" id="ansMsg"></span></div>
 
+
+  <h2>연습문제 해설</h2>
+  <p>각 문제를 눌러 펼침. 답만 맞히기보다 풀이의 근거가 본문 몇 절에서 나왔는지 함께 확인하는 것이 좋음.</p>
+  <details class="sol"><summary>문제 1 · 개념</summary>
+    <p>Σ⁻¹ = diag(1/4, 4)이므로</p>
+<pre><code>A = (2, 0):  d² = 2²/4 + 0 = 1
+B = (0, 1):  d² = 0 + 1²·4 = 4</code></pre>
+    <p>둘 다 5.991보다 작아 95% 게이트를 통과함. 하지만 결론의 순서가 유클리드 거리와 반대다. 유클리드로는 A(2 m)가 B(1 m)보다 두 배 멀어서 더 의심스러워 보이지만, A는 x 방향(σ = 2 m)으로 1σ 떨어졌을 뿐이고 B는 y 방향(σ = 0.5 m)으로 2σ나 떨어졌음. 그럴듯함은 A가 더 높다. 만약 게이트를 "유클리드 1.5 m 이내"처럼 잡았다면 그럴듯한 A를 버리고 덜 그럴듯한 B를 받아들이는 거꾸로 된 판단을 하게 된다(4절).</p>
+  </details>
+  <details class="sol"><summary>문제 2 · 계산</summary>
+    <p>특성방정식 (3 − λ)² − 1 = 0에서 λ = 4, 2다. 고유벡터는</p>
+<pre><code>λ1 = 4:  (Σ − 4I)v = 0  →  v1 = (1, 1)/√2      장축, 45°
+λ2 = 2:  (Σ − 2I)v = 0  →  v2 = (1, −1)/√2     단축, −45°
+
+1σ 타원 반지름:  √4 = 2,   √2 ≈ 1.414</code></pre>
+    <p>실험실에서는 σa = 2, σb = 1.41, 회전 45°로 같은 타원을 만들 수 있음. 비대각 성분 1이 양수라는 것은 x가 평균보다 클 때 y도 큰 경향이 있다는 뜻이고, 그래서 점들이 y = x 방향으로 길게 퍼진다. 상관계수로 적으면 ρ = 1/(√3·√3) = 1/3이다. 비대각이 0이었다면 타원 축이 좌표축과 나란했을 것이다(2절, 4절).</p>
+  </details>
+  <details class="sol"><summary>문제 3 · 계산</summary>
+    <p>2단계 결과 x̂ ≈ 2.109, P ≈ 0.318에서 시작함.</p>
+<pre><code>예측:  x̂⁻ = 2.109 + 1 = 3.109,     P⁻ = 0.318 + 0.5 = 0.818
+갱신:  y = 3.1 − 3.109 = −0.009,     S = 0.818 + 0.5 = 1.318
+       K = 0.818 / 1.318 ≈ 0.621
+       x̂ ≈ 3.109 + 0.621 × (−0.009) ≈ 3.103
+       P ≈ (1 − 0.621) × 0.818 ≈ 0.310</code></pre>
+    <p>수렴값은 P⁻ = (1 − K)P⁻ + Q와 K = P⁻/(P⁻ + R)을 연립해 구함. 첫 식에 K를 넣으면 P⁻·R/(P⁻ + R) = P⁻ − Q이고, 정리하면</p>
+<pre><code>(P⁻)² − Q·P⁻ − Q·R = 0
+P⁻ = ( Q + √(Q² + 4QR) ) / 2 = ( 0.5 + √1.25 ) / 2 ≈ 0.809
+K  = 0.809 / 1.309 ≈ 0.618
+P  = (1 − K)·P⁻ ≈ 0.309</code></pre>
+    <p>세 번째 스텝의 K = 0.621, P = 0.310이 이미 수렴값에 아주 가까움. Q = R일 때 정상 상태 이득이 황금비의 역수 0.618이 나오는 것은 재미있는 우연이다. 수렴값은 처음 P와 상관없이 Q와 R만으로 정해짐.</p>
+  </details>
+  <details class="sol"><summary>문제 4 · 함정</summary>
+    <p>독립이라고 보고 7절 공식을 쓰면 정보가 10배가 되므로</p>
+<pre><code>1/σ² = 10 × 1/2²  →  σ = 2/√10 ≈ 0.63 cm</code></pre>
+    <p>하지만 3 cm 고정 오프셋은 10번의 측정에 똑같이 들어간 오차다. 평균을 아무리 많이 내도 공통 오차는 줄지 않으므로, 실제 오차는 3 cm 근처이고 σ = 0.63 cm라는 주장은 다섯 배 가까이 과신이다. 깨진 가정은 <b>측정 잡음끼리 독립</b>이라는 것이다(2절의 p(x, y) = p(x)p(y)). 오차를 "매번 새로 뽑히는 부분 v<sub>i</sub>"와 "모든 측정이 공유하는 부분 b"로 나누면, 평균으로 줄어드는 것은 v<sub>i</sub>뿐이고 b는 그대로 남음. 실무에서는 b를 상태에 넣어 함께 추정하거나(IMU 바이어스를 추정하는 VIO가 이 방식, 14강), 공분산을 보수적으로 키운다. 같은 이유로 같은 이미지에서 같은 특징점을 두 번 매칭해 두 측정으로 넣으면 과신이 생김.</p>
+  </details>
+  <details class="sol"><summary>문제 5 · 도전</summary>
+    <p>(1) 음의 로그 우도는 상수를 빼면</p>
+<pre><code>F(x) = Σ_i (z_i − x)² / (2σ_i²)
+dF/dx = −Σ_i (z_i − x)/σ_i² = 0
+x* = ( Σ_i z_i/σ_i² ) / ( Σ_i 1/σ_i² )</code></pre>
+    <p>분산의 역수로 가중한 평균, 곧 7절 융합 공식의 평균이다. 이차 미분 d²F/dx² = Σ 1/σ<sub>i</sub>²이 정보이고, 그 역수가 융합 분산과 같다는 것도 확인할 수 있음. 최소제곱 비용의 곡률(헤시안)의 역행렬이 추정의 공분산이 된다는 사실은 5강에서 다시 나온다.</p>
+    <p>(2) MAP에서는 F(x)에 (x − x̄)²/(2σ<sub>0</sub>²)가 더해지고, 결과는 사전 평균 x̄를 측정 하나(분산 σ<sub>0</sub>²)처럼 취급한 가중 평균이다.</p>
+<pre><code>x* = ( x̄/σ0² + Σ_i z_i/σ_i² ) / ( 1/σ0² + Σ_i 1/σ_i² )</code></pre>
+    <p>σ<sub>0</sub> → ∞이면 ML과 같아진다.</p>
+    <p>(3) H = I를 넣으면 S = P⁻ + R, K = P⁻(P⁻ + R)⁻¹이다. 사전 분포를 Σ<sub>1</sub> = P⁻, 측정을 Σ<sub>2</sub> = R로 보면 7절의 K = Σ<sub>1</sub>(Σ<sub>1</sub> + Σ<sub>2</sub>)⁻¹, μ = μ<sub>1</sub> + K(μ<sub>2</sub> − μ<sub>1</sub>), Σ = (I − K)Σ<sub>1</sub>과 글자 그대로 같다. 칼만 갱신은 "측정 공간에서 하는 가우시안 곱"이다.</p>
+  </details>
   <nav class="pn" id="pn" aria-label="이전 다음 강의"></nav>
 </article>
 <aside class="toc" id="toc" aria-label="목차"></aside>

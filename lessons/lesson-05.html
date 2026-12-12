@@ -1,0 +1,560 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>5강 최소제곱, 가우스-뉴턴, LM · Visual SLAM 강의노트</title>
+<meta name="claude:search" content="Visual SLAM 강의노트 5강. 선형 최소제곱과 정규방정식, 경사하강, 뉴턴, 가우스-뉴턴, 레벤버그-마쿼트, 야코비안 계산, 매니폴드 위의 최적화, 로버스트 커널, Ceres와 g2o의 구조를 다루는 한국어 강의 페이지. 비컨 측위 비용 지형 위에 세 방법의 경로를 그리는 실험실, 손 계산 예제, numpy 코드, 연습문제가 있음.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;700&family=Noto+Sans+KR:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-root="../">
+<header class="top"><div class="top-in">
+  <a class="logo" href="../index.html"><i></i>Visual SLAM 강의노트</a>
+  <nav class="menu" aria-label="주 메뉴"><a href="../index.html">홈</a><a href="../index.html#curriculum">커리큘럼</a><a href="../index.html#how">공부 방법</a><a href="lesson-04.html">4강</a><a href="lesson-05.html" aria-current="page">5강</a></nav>
+</div></header>
+
+<div class="doc">
+<article>
+  <p class="crumb"><a href="../index.html#curriculum">커리큘럼</a> › 파트 1 · 수학 기초 › 5강</p>
+  <h1>최소제곱, 가우스-뉴턴, LM</h1>
+  <p class="lede">4강에서 가우시안 잡음 아래의 MAP 추정이 가중 최소제곱이라는 것을 봤음. 이 강의는 그 최소제곱을 실제로 푸는 방법을 다룬다. 선형일 때는 정규방정식 한 번으로 끝나지만, SLAM의 잔차는 회전과 투영 때문에 모두 비선형이라 반복이 필요함. 경사하강에서 출발해 뉴턴법, 가우스-뉴턴, 레벤버그-마쿼트로 이어지는 흐름을 따라가고, 3강의 섭동 모델로 pose를 업데이트하는 법, 이상치를 견디는 로버스트 커널, Ceres와 g2o가 내부에서 하는 일까지 정리함. 파트 2와 파트 3의 모든 추정 문제가 이 강의의 반복문 하나로 풀린다.</p>
+
+  <div class="goal">
+    <div><b>이 강의를 마치면</b><ul>
+      <li>선형 최소제곱의 정규방정식을 유도하고 기하학적으로 설명함</li>
+      <li>비용의 그래디언트와 헤시안을 잔차와 야코비안으로 적음</li>
+      <li>경사하강, 뉴턴, 가우스-뉴턴, LM의 업데이트 식과 장단점을 비교함</li>
+      <li>LM의 감쇠 계수 λ가 하는 일과 갱신 규칙을 설명함</li>
+      <li>야코비안을 해석적, 수치적, 자동 미분으로 구하고 서로 검산함</li>
+      <li>pose 변수를 ⊕ 연산으로 업데이트하는 매니폴드 최적화를 구현함</li>
+      <li>Huber, Cauchy 커널과 IRLS로 이상치의 영향을 줄임</li>
+      <li>정규방정식의 희소 구조와 게이지 자유도가 무엇인지 설명함</li>
+    </ul></div>
+    <div><b>준비물</b><p>3강의 exp, 섭동 모델과 ⊕. 4강의 정보 행렬과 MAP = 가중 최소제곱. 편미분과 연쇄 법칙, 2×2 선형 방정식을 손으로 푸는 정도의 선형대수.</p><b>예상 시간</b><p>읽기 2시간 30분, 예제와 코드 1시간 30분, 연습문제 1시간</p></div>
+  </div>
+
+  <div class="lab">
+    <div class="fig" role="img" aria-label="비컨 세 개까지의 거리로 위치를 찾는 비용 지형 위에 경사하강, 가우스-뉴턴, 레벤버그-마쿼트의 반복 경로를 그린 평면 그림"><svg id="svg5"></svg></div>
+    <div class="panel">
+      <div class="res"><b>최종 비용 F</b><span class="big" id="cout"></span></div>
+      <div class="ctl"><label for="sx">출발점 x <output id="sxo"></output></label><input type="range" id="sx" min="-4" max="4" step="0.1" value="-3.2"></div>
+      <div class="ctl"><label for="sy">출발점 y <output id="syo"></output></label><input type="range" id="sy" min="-3" max="3.4" step="0.1" value="2.6"></div>
+      <div class="ctl"><label for="it">반복 횟수 <output id="ito"></output></label><input type="range" id="it" min="1" max="30" step="1" value="8"></div>
+      <div class="ctl"><label for="lam">LM 처음 λ (log₁₀) <output id="lamo"></output></label><input type="range" id="lam" min="-3" max="2" step="1" value="0"></div>
+      <div class="bar" style="margin-top:0"><button class="btn" id="easy5" type="button">위쪽 출발점</button><button class="btn" id="hard5" type="button">아래쪽 출발점</button><button class="btn" id="one5" type="button">한 번만</button><button class="btn" id="reset5" type="button">처음으로</button></div>
+    </div>
+  </div>
+  <div class="mats" id="mats5"></div>
+  <p class="cap">실험실: 검은 사각형 B1, B2, B3는 위치를 아는 비컨이고, 점선 원은 각 비컨까지 잰 거리다. 로봇의 위치 (x, y)를 바꾸며 잔차 rᵢ = |p − Bᵢ| − dᵢ의 제곱합 F를 진하기로 칠했음. 비컨이 거의 한 줄로 놓여 있어서 참값(초록 원) 말고도 아래쪽에 거울처럼 생긴 오목한 곳이 하나 더 생긴다. 회색 점선은 경사하강, 빨강은 가우스-뉴턴, 노랑은 레벤버그-마쿼트의 경로다. <b>아래쪽 출발점</b>을 누르면 세 방법이 모두 엉뚱한 곳(지역 최솟값)에 빠지고, 가우스-뉴턴은 첫 스텝에 멀리 튀어 나가는 것을 볼 수 있음(5절, 6절). LM의 처음 λ를 키우면 경로가 경사하강을 닮아 가는 것도 확인하자.</p>
+
+  <h2>1. 왜 최적화를 배우나</h2>
+  <h3>SLAM은 거대한 최소제곱 문제다</h3>
+  <p>4강 8절의 결론을 다시 적으면, 측정 z<sub>i</sub>와 예측 h<sub>i</sub>(x)의 차이 e<sub>i</sub>를 정보 행렬 Ω<sub>i</sub> = Σ<sub>i</sub>⁻¹로 가중해 더한 비용을 최소화하는 것이 가장 그럴듯한 상태를 찾는 일이다.</p>
+<pre><code>x* = argmin_x  F(x),      F(x) = ½ Σ_i  e_i(x)ᵀ Ω_i e_i(x),      e_i(x) = z_i − h_i(x)</code></pre>
+  <p>Visual SLAM에서 x와 e<sub>i</sub>는 다음과 같은 것들이다.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>문제</th><th>변수 x</th><th>잔차 e<sub>i</sub></th><th>강의</th></tr></thead>
+    <tbody>
+      <tr><td>카메라 보정</td><td>내부 파라미터, 왜곡 계수</td><td>체커보드 코너의 재투영 오차</td><td>6강</td></tr>
+      <tr><td>PnP</td><td>카메라 pose 하나</td><td>알려진 3D 점의 재투영 오차</td><td>9강</td></tr>
+      <tr><td>번들 조정</td><td>여러 pose와 3D 점</td><td>모든 관측의 재투영 오차</td><td>10강</td></tr>
+      <tr><td>포즈 그래프</td><td>여러 pose</td><td>상대 pose 측정과 추정의 차이 log(·)</td><td>12강</td></tr>
+      <tr><td>VIO</td><td>pose, 속도, IMU 바이어스</td><td>재투영 오차 + IMU 사전적분 오차</td><td>14강</td></tr>
+    </tbody>
+  </table></div>
+  <p>표의 다섯 문제는 겉모습이 전혀 다르지만, 이 강의의 관점에서는 모두 "변수를 조금 바꿔 가며 e<sub>i</sub>를 줄이는" 같은 문제다. 바뀌는 것은 h<sub>i</sub>와 그 야코비안뿐이다. 그래서 이 강의의 반복문 하나를 제대로 이해하면 나머지 강의는 "이번 문제의 잔차와 야코비안은 무엇인가"만 새로 배우면 됨.</p>
+
+  <h3>왜 반복이 필요한가</h3>
+  <p>h<sub>i</sub>가 선형이면 F는 x의 이차식이라 미분해서 0이 되는 점을 한 번에 구할 수 있음(2절). 하지만 카메라 투영은 Z로 나누고, 회전은 sin과 cos가 들어가므로 F는 복잡한 모양의 곡면이 된다. 이런 곡면의 최솟값은 공식 한 줄로 구할 수 없고, "지금 위치에서 곡면을 단순한 모양(직선이나 이차식)으로 근사하고, 그 근사의 최솟값으로 한 걸음 가는" 일을 반복해야 함. 방법마다 다른 것은 어떤 근사를 쓰고 얼마나 크게 걷느냐다.</p>
+  <div class="note"><b>미리 보는 결론:</b> SLAM에서 쓰는 방법은 결국 하나의 식으로 모임. 매 반복마다 야코비안 J를 계산해 <b>(JᵀΩJ + λD) Δx = −JᵀΩe</b>를 풀고, x ← x ⊕ Δx로 업데이트한다. λ = 0이면 가우스-뉴턴, λ &gt; 0이면 레벤버그-마쿼트이고, ⊕는 보통 변수면 덧셈, pose면 3강의 exp 곱이다.</div>
+
+  <h2>2. 선형 최소제곱</h2>
+  <h3>직선 맞추기</h3>
+  <p>점 (x<sub>i</sub>, y<sub>i</sub>) 여러 개에 직선 y = ax + b를 맞추는 문제로 시작하자. 미지수 θ = (a, b)를 모아 행렬로 쓰면</p>
+<pre><code>[ x1  1 ]           [ y1 ]
+[ x2  1 ] [ a ]  ≈  [ y2 ]          A θ ≈ y
+[  ⋮  ⋮ ] [ b ]     [ ⋮  ]
+[ xn  1 ]           [ yn ]</code></pre>
+  <p>점이 두 개보다 많으면 모든 식을 동시에 만족하는 θ는 없음(방정식이 미지수보다 많은 과결정 시스템). 그래서 오차 r = y − Aθ의 제곱합을 최소화한다.</p>
+<pre><code>F(θ) = ½ |y − Aθ|² = ½ (y − Aθ)ᵀ(y − Aθ)</code></pre>
+
+  <h3>정규방정식</h3>
+  <p>F를 θ로 미분해서 0으로 두면</p>
+<pre><code>∂F/∂θ = −Aᵀ(y − Aθ) = 0
+AᵀA θ = Aᵀy                    ← 정규방정식(normal equation)
+θ* = (AᵀA)⁻¹ Aᵀy</code></pre>
+  <p>AᵀA는 미지수 개수 크기의 정사각 행렬이고, 항상 대칭이며 양의 준정부호다(vᵀAᵀAv = |Av|² ≥ 0). A의 열들이 선형 독립이면 양의 정부호가 되어 해가 하나로 정해짐. 열이 종속이면, 예를 들어 모든 점의 x가 같아서 기울기를 정할 수 없으면 AᵀA가 특이해지고 해가 무수히 많아진다. 이 "정보가 부족한 방향"은 10절의 게이지 자유도에서 다시 만남.</p>
+
+  <h3>기하학적 의미: 투영</h3>
+  <p>Aθ는 θ를 어떻게 고르든 A의 열들이 만드는 평면(열공간) 위에 있음. 측정 y는 보통 그 평면 밖에 있으니, 최소제곱은 "평면 위에서 y에 가장 가까운 점"을 찾는 문제가 된다. 가장 가까운 점은 y에서 평면으로 내린 수선의 발이고, 그때의 오차 r = y − Aθ는 평면과 수직이다. 수직이라는 조건 Aᵀr = 0이 바로 정규방정식이다. 이 그림은 오차가 남는 것이 정상이며, 남은 오차가 열공간에 수직이 되는 순간이 최적이라는 것을 보여 줌.</p>
+
+  <h3>정규방정식을 푸는 방법</h3>
+  <p>(AᵀA)⁻¹을 직접 계산하는 것은 느리고 수치적으로 불안정하다. 실무에서는 다음 셋 중 하나를 씀.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>방법</th><th>원리</th><th>특징</th></tr></thead>
+    <tbody>
+      <tr><td>콜레스키 분해</td><td>AᵀA = LLᵀ로 나눈 뒤 삼각 행렬 두 번 풀기</td><td>가장 빠름. 희소 행렬용 구현이 잘 되어 있어 SLAM 솔버의 기본</td></tr>
+      <tr><td>QR 분해</td><td>A = QR로 나눠 Rθ = Qᵀy 풀기</td><td>AᵀA를 만들지 않아 조건수가 제곱되지 않음. 콜레스키보다 안정적</td></tr>
+      <tr><td>SVD</td><td>A = UΣVᵀ</td><td>가장 안정적이고 특이한 방향을 알려 줌. 느림. 8강의 8점 알고리즘이 이 방식</td></tr>
+    </tbody>
+  </table></div>
+  <p>AᵀA를 만들면 A의 조건수(가장 큰 특이값 / 가장 작은 특이값)가 제곱된다. 조건수가 10⁶인 문제는 AᵀA에서 10¹²가 되어 double의 정밀도(약 10⁻¹⁶)를 상당 부분 잃음. 변수들의 단위가 크게 다를 때(미터와 라디안, 픽셀과 초점거리) 이런 일이 생기므로, 변수 스케일을 비슷하게 맞추는 것도 중요한 습관이다.</p>
+
+  <h3>가중 최소제곱</h3>
+  <p>측정마다 신뢰도가 다르면 4강처럼 정보 행렬 Ω로 가중한다.</p>
+<pre><code>F(θ) = ½ (y − Aθ)ᵀ Ω (y − Aθ)      →      AᵀΩA θ = AᵀΩy</code></pre>
+  <p>Ω = LLᵀ로 분해해 A' = LᵀA, y' = Lᵀy로 바꾸면 보통의 최소제곱이 된다. 이 "잔차를 미리 Lᵀ로 곱해 두는" 처리를 <b>백색화</b>(whitening)라 하고, Ceres에서 공분산을 넣는 표준 방법이다. 백색화된 잔차는 단위가 없고, 모든 성분이 "표준편차 1인 잡음"처럼 보인다.</p>
+
+  <h2>3. 비선형 최소제곱의 구조</h2>
+  <h3>잔차, 야코비안, 비용</h3>
+  <p>이제 잔차가 비선형인 일반적인 경우를 보자. 설명을 단순하게 하려고 모든 잔차를 한 벡터 e(x) ∈ ℝᵐ로 쌓고 Ω = I라 하자(백색화했다고 생각하면 됨). 변수는 x ∈ ℝⁿ이다.</p>
+<pre><code>F(x) = ½ e(x)ᵀ e(x) = ½ Σ_i e_i(x)²
+
+J(x) = ∂e/∂x ∈ ℝᵐˣⁿ           야코비안: i행 j열 = ∂e_i/∂x_j</code></pre>
+  <p>야코비안은 "변수를 조금 바꾸면 잔차가 얼마나 바뀌는가"를 모든 조합에 대해 적은 표다. 이 강의 이후로는 매 강마다 이 표를 구하는 것이 일이 된다.</p>
+
+  <h3>그래디언트와 헤시안</h3>
+  <p>F를 미분하면 연쇄 법칙으로</p>
+<pre><code>그래디언트   g = ∇F = Jᵀ e                                  (n차원)
+헤시안       ∇²F = Jᵀ J + Σ_i e_i ∇²e_i                     (n×n)</code></pre>
+  <p>헤시안의 두 번째 항은 잔차 각각의 이차 미분이 들어 있어 계산하기 매우 비쌈. 그런데 해 근처에서는 e<sub>i</sub>가 작으니 이 항도 작고, 잔차가 거의 선형이면 ∇²e<sub>i</sub>도 작다. 그래서 첫 항 JᵀJ만으로 헤시안을 근사하는 것이 가우스-뉴턴의 핵심 아이디어다(5절).</p>
+
+  <h3>테일러 전개: 두 가지 근사</h3>
+  <p>지금 위치 x에서 Δx만큼 움직였을 때의 비용을 근사하는 방법은 두 가지다.</p>
+<pre><code>(1) 비용을 직접 전개:     F(x + Δx) ≈ F(x) + gᵀΔx + ½ Δxᵀ ∇²F Δx
+(2) 잔차를 먼저 선형화:   e(x + Δx) ≈ e(x) + J Δx
+                         F(x + Δx) ≈ ½ |e + JΔx|² = F + eᵀJΔx + ½ ΔxᵀJᵀJΔx</code></pre>
+  <p>(1)에서 1차 항만 쓰면 경사하강, 2차까지 쓰면 뉴턴법이다. (2)는 잔차를 선형화했더니 비용이 저절로 이차식이 되고, 그 이차 항이 JᵀJ다. (2)가 가우스-뉴턴이고, 1차 미분(J)만 가지고 2차 근사를 얻는다는 것이 이 방법이 SLAM에서 사랑받는 이유다.</p>
+
+  <h2>4. 경사하강법과 뉴턴법</h2>
+  <h3>경사하강법</h3>
+  <p>그래디언트 g는 비용이 가장 빨리 증가하는 방향이니, 반대 방향으로 조금 가면 비용이 줄어든다.</p>
+<pre><code>Δx = −α g = −α Jᵀ e           α: 스텝 크기(학습률)</code></pre>
+  <p>계산이 싸고(헤시안 불필요) 출발점이 멀어도 비용은 꾸준히 줄어든다. 하지만 두 가지 큰 약점이 있음.</p>
+  <ul>
+    <li><b>α를 정하기 어려움</b>: 너무 크면 골짜기를 넘어 진동하거나 발산하고, 너무 작으면 거북이처럼 느림.</li>
+    <li><b>좁은 골짜기에서 지그재그</b>: 비용 곡면이 한 방향으로 길쭉하면(조건수가 크면) 그래디언트가 골짜기의 바닥이 아니라 벽을 가리킨다. 그래서 벽과 벽 사이를 지그재그로 오가며 바닥을 따라 아주 천천히 내려감.</li>
+  </ul>
+  <p>실험실의 회색 경로가 경사하강이다. 처음 몇 걸음은 잘 내려가지만 바닥 근처에서 걸음이 짧아지는 것을 볼 수 있음. 딥러닝은 변수가 수백만 개라 헤시안을 쓸 수 없어서 경사하강 계열을 쓰지만, SLAM은 변수가 수천~수십만 개이고 구조가 희소해서 2차 방법을 감당할 수 있다.</p>
+
+  <h3>뉴턴법</h3>
+  <p>비용을 이차식으로 근사하고 그 이차식의 최솟값으로 한 번에 간다. (1)을 Δx로 미분해서 0으로 두면</p>
+<pre><code>∇²F · Δx = −g</code></pre>
+  <p>비용이 정말로 이차식이면 한 번에 최솟값에 도착하고, 해 근처에서는 오차가 매 반복 제곱으로 줄어드는(2차 수렴) 아주 빠른 방법이다. 하지만 ∇²F에 잔차의 이차 미분이 필요하고, ∇²F가 양의 정부호가 아닌 곳(볼록하지 않은 곳)에서는 최솟값이 아니라 최댓값이나 안장점으로 갈 수도 있음.</p>
+
+  <h2>5. 가우스-뉴턴</h2>
+  <h3>업데이트 식</h3>
+  <p>3절 (2)의 근사 F(x + Δx) ≈ ½|e + JΔx|²는 Δx에 대한 선형 최소제곱이다. 2절의 정규방정식을 그대로 쓰면</p>
+<pre><code>JᵀJ Δx = −Jᵀe            H Δx = −g,    H = JᵀJ,    g = Jᵀe
+x ← x + Δx</code></pre>
+  <p>가중치가 있으면 H = JᵀΩJ, g = JᵀΩe다. 뉴턴법의 ∇²F를 JᵀJ로 바꾼 것과 같고, 그래서 이름도 가우스-"뉴턴"이다.</p>
+
+  <h3>왜 잘 동작하나</h3>
+  <ul>
+    <li><b>2차 미분이 필요 없음</b>: J만 있으면 된다. 야코비안 계산은 어차피 해야 하는 일이다.</li>
+    <li><b>H가 항상 양의 준정부호</b>: JᵀJ이므로 Δx는 항상 비용이 줄어드는 방향(하강 방향)을 가리킴. gᵀΔx = −ΔxᵀHΔx ≤ 0이기 때문이다. 뉴턴법처럼 최댓값으로 가지 않음.</li>
+    <li><b>해 근처에서 빠름</b>: 잔차가 작거나 거의 선형이면 JᵀJ가 진짜 헤시안과 거의 같아서 뉴턴법에 가까운 속도로 수렴한다.</li>
+    <li><b>H가 곧 정보 행렬</b>: 수렴한 뒤 H⁻¹은 추정의 공분산 근사다(4강 연습문제 5). 최적화가 끝나면 불확실성도 공짜로 얻음.</li>
+  </ul>
+
+  <h3>언제 실패하나</h3>
+  <ul>
+    <li><b>H가 특이하거나 거의 특이함</b>: 어떤 방향으로 잔차가 변하지 않으면(정보가 없으면) H의 그 방향 고윳값이 0에 가까워지고, 그 방향으로 엄청나게 큰 Δx가 나옴. 실험실에서 비컨이 거의 한 줄이라 아래쪽 출발점 근처에서 J의 행들이 거의 평행해지고, 가우스-뉴턴이 첫 스텝에 멀리 튀는 것이 이것이다.</li>
+    <li><b>출발점이 멀어 선형 근사가 틀림</b>: 선형 근사가 맞는 범위보다 Δx가 크면 실제 비용이 오히려 늘 수 있다. 가우스-뉴턴에는 스텝 크기를 조절하는 장치가 없음.</li>
+    <li><b>잔차가 큰 문제</b>: 해에서도 잔차가 크면 무시한 Σe<sub>i</sub>∇²e<sub>i</sub> 항이 커서 수렴이 느려짐. 이상치가 많은 경우가 대표적이고, 9절의 로버스트 커널로 다룬다.</li>
+  </ul>
+  <div class="note"><b>지역 최솟값:</b> 가우스-뉴턴, LM, 경사하강은 모두 "지금 위치 근처"만 보는 지역 방법이다. 실험실의 아래쪽 출발점에서 세 방법이 모두 같은 잘못된 오목한 곳에 빠지는 것을 보자. 어느 방법도 출발점이 나쁜 것을 구해 주지 못함. 그래서 SLAM에서는 좋은 초깃값을 만드는 단계가 따로 있다. 8강의 에피폴라 기하, 9강의 PnP와 RANSAC, 11강의 초기화가 모두 "최적화가 빠질 오목한 곳을 제대로 고르기 위한" 단계다.</div>
+
+  <h2>6. 레벤버그-마쿼트</h2>
+  <h3>감쇠 항 하나 더하기</h3>
+  <p>LM은 가우스-뉴턴의 H에 λ를 더해 스텝을 조절한다.</p>
+<pre><code>(H + λI) Δx = −g          (레벤버그)
+(H + λ·diag(H)) Δx = −g   (마쿼트, 변수 스케일에 덜 민감)</code></pre>
+  <p>λ 하나가 두 방법 사이를 연속적으로 오간다.</p>
+  <ul>
+    <li><b>λ → 0</b>: 가우스-뉴턴. 해 근처에서 빠르다.</li>
+    <li><b>λ가 큼</b>: H는 λI에 묻히고 Δx ≈ −g/λ, 즉 짧은 경사하강. 멀리서도 안전하다.</li>
+  </ul>
+  <p>λI를 더하면 H의 모든 고윳값이 λ 이상이 되므로, H가 특이해도 방정식이 풀리고 Δx가 터지지 않음. 실험실에서 LM의 처음 λ를 키워 보면 노란 경로의 첫 몇 걸음이 회색(경사하강)처럼 짧고 조심스러워지고, 아래쪽 출발점에서도 빨간 경로처럼 멀리 튀지 않는 것을 볼 수 있음.</p>
+
+  <h3>λ를 바꾸는 규칙</h3>
+  <p>λ는 매 반복마다 "선형 근사가 얼마나 믿을 만했는가"로 조절함. 예측한 감소량과 실제 감소량의 비율을 이득 비율 ρ라 한다.</p>
+<pre><code>예측 감소   L(0) − L(Δx) = −( gᵀΔx + ½ ΔxᵀHΔx )
+실제 감소   F(x) − F(x + Δx)
+ρ = 실제 / 예측
+
+ρ &gt; 0  : 받아들임. ρ가 1에 가까우면 근사가 잘 맞으니 λ를 줄임(GN 쪽으로)
+ρ ≤ 0  : 거절. 비용이 늘었으니 x는 그대로 두고 λ를 키워 다시 풂(경사하강 쪽으로)</code></pre>
+  <p>Nielsen의 규칙은 받아들일 때 λ ← λ·max(1/3, 1 − (2ρ − 1)³), 거절할 때 λ ← λ·ν, ν ← 2ν로 키운다. 12절 코드는 이 규칙의 단순한 판(거절 때 2배)을 쓴다. 중요한 것은 정확한 상수가 아니라 "잘 맞으면 대담하게, 틀리면 조심스럽게"라는 구조다.</p>
+
+  <h3>신뢰 영역이라는 관점</h3>
+  <p>LM은 "선형 근사가 맞는 반경(신뢰 영역) 안에서만 최솟값을 찾는다"는 신뢰 영역 방법의 한 형태로 볼 수 있음. λ가 클수록 반경이 작다. 신뢰 영역을 더 직접적으로 다루는 방법이 <b>도그레그</b>(Powell's dog leg)인데, 가우스-뉴턴 스텝과 경사하강 스텝을 각각 구하고 반경 안에서 둘을 잇는 꺾은선 위의 점을 고른다. Ceres와 g2o는 LM과 도그레그를 둘 다 제공하고, GTSAM의 iSAM2는 도그레그를 기본으로 씀. 대부분의 SLAM 문제에서 둘의 차이는 크지 않으니 LM부터 익히면 됨.</p>
+
+  <h3>네 방법 한눈에 보기</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>방법</th><th>스텝</th><th>필요한 것</th><th>장점</th><th>약점</th></tr></thead>
+    <tbody>
+      <tr><td>경사하강</td><td>−αg</td><td>J</td><td>단순, 멀리서도 안정</td><td>느림, α 튜닝, 지그재그</td></tr>
+      <tr><td>뉴턴</td><td>−(∇²F)⁻¹g</td><td>J와 이차 미분</td><td>2차 수렴</td><td>비쌈, 볼록하지 않으면 위험</td></tr>
+      <tr><td>가우스-뉴턴</td><td>−(JᵀJ)⁻¹g</td><td>J</td><td>빠름, 하강 방향 보장</td><td>H 특이 시 폭주, 스텝 조절 없음</td></tr>
+      <tr><td>LM</td><td>−(JᵀJ + λD)⁻¹g</td><td>J</td><td>빠르고 안정, 특이 H도 풀림</td><td>λ 조절 로직 필요, 거절 시 재계산</td></tr>
+    </tbody>
+  </table></div>
+
+  <h2>7. 야코비안 구하기</h2>
+  <h3>해석적 미분</h3>
+  <p>손으로 미분해서 식을 코드로 옮기는 방법이다. 가장 빠르고 정확하지만, 식이 복잡하면 실수하기 쉬움. 3강의 섭동 야코비안 ∂(Tp)/∂δξ = [I, −(Tp)<sup>∧</sup>]처럼 리 군이 들어간 야코비안은 대부분 해석적으로 유도해 쓴다. 9강과 10강에서 재투영 오차의 야코비안을 연쇄 법칙으로 쌓는 과정을 자세히 다룬다.</p>
+<pre><code>∂e/∂ξ = ∂e/∂p' · ∂p'/∂ξ          p' = Tp: 카메라 좌표의 점
+        (투영의 미분)  (3강 섭동)</code></pre>
+
+  <h3>수치 미분</h3>
+  <p>변수를 아주 조금 바꿔 잔차의 변화를 재는 방법이다.</p>
+<pre><code>전진 차분   ∂e/∂x_j ≈ ( e(x + ε u_j) − e(x) ) / ε           오차 O(ε)
+중앙 차분   ∂e/∂x_j ≈ ( e(x + ε u_j) − e(x − ε u_j) ) / (2ε)  오차 O(ε²)</code></pre>
+  <p>구현이 쉽지만 변수 하나마다 잔차를 한두 번 더 계산해야 해서 느리고, ε를 고르기 까다로움. 너무 크면 근사 오차가, 너무 작으면 부동소수점 반올림 오차가 커진다. double에서 전진 차분은 ε ≈ 10⁻⁸·|x|, 중앙 차분은 10⁻⁵·|x| 정도가 무난하다. 실무에서 수치 미분의 가장 큰 쓰임은 <b>해석적 야코비안 검산</b>이다. pose 변수라면 수치 미분도 원소별 덧셈이 아니라 해석적 미분과 같은 섭동(x ⊕ εu<sub>j</sub>)으로 해야 함(3강 12절).</p>
+
+  <h3>자동 미분</h3>
+  <p>코드를 이루는 기본 연산(+, ×, sin, exp…)의 미분 규칙을 컴퓨터가 연쇄 법칙으로 따라가게 하는 방법이다. Ceres의 <code>AutoDiffCostFunction</code>은 <b>이원수</b>(dual number)를 씀. 실수 a 대신 a + bε(ε² = 0)를 넣어 계산하면</p>
+<pre><code>f(a + ε) = f(a) + f'(a) ε              (테일러 전개에서 ε² 이상이 모두 0)
+
+예: f(x) = x² · sin x,  x = 2 + ε
+    x² = 4 + 4ε
+    sin x = sin 2 + cos 2 · ε
+    곱 = 4 sin 2 + (4 cos 2 + 4 sin 2) ε     ← ε의 계수가 정확한 미분값</code></pre>
+  <p>수치 미분과 달리 ε를 고를 필요가 없고 기계 정밀도로 정확함. 그래서 Ceres로 처음 문제를 짤 때는 잔차를 템플릿 함수(<code>template &lt;typename T&gt;</code>)로 쓰고 자동 미분에 맡기는 것이 기본이다. 속도가 중요한 곳(ORB-SLAM, VINS의 핵심 인자)에서만 해석적 야코비안을 손으로 짠다.</p>
+
+  <h2>8. 매니폴드 위의 최적화</h2>
+  <h3>pose는 더하지 않는다</h3>
+  <p>지금까지의 업데이트 x ← x + Δx는 x가 보통의 벡터일 때만 맞음. 변수가 pose T라면 3강에서 본 대로 덧셈이 아니라 곱셈으로 바꿔야 한다. 그래서 일반적인 반복문은 다음 모양이 된다.</p>
+<pre><code>1. 지금 T에서 잔차 e(T) 계산
+2. 섭동 δ ∈ ℝ⁶에 대한 야코비안 J = ∂e(T ⊕ δ)/∂δ |δ=0 계산
+3. (JᵀΩJ + λD) δ = −JᵀΩe 풀기
+4. T ← T ⊕ δ = exp(δ^) · T   (또는 T · exp(δ^))
+5. 수렴할 때까지 반복</code></pre>
+  <p>최적화 알고리즘은 δ라는 6차원 보통 벡터만 다루고, 그 δ를 pose에 반영하는 방법만 ⊕로 바꾼 것이다. 이렇게 하면 회전 행렬은 언제나 회전 행렬로 남고, 특이점도 없으며, 최적화 변수의 개수도 정확히 자유도(6)와 같다. 2와 4의 섭동 방향은 반드시 같아야 함(3강 연습문제 3).</p>
+
+  <h3>라이브러리에서는</h3>
+  <ul>
+    <li><b>Ceres</b>: 파라미터 블록에 <code>Manifold</code>(예전 이름 <code>LocalParameterization</code>)를 붙인다. 쿼터니언 4개를 저장하되 <code>QuaternionManifold</code>(Ceres 2.2 이전은 <code>EigenQuaternionManifold</code>와 순서 주의)가 3차원 δ와 ⊕를 정의함. Plus(x, δ)와 PlusJacobian을 구현하면 사용자 정의 매니폴드도 만들 수 있음.</li>
+    <li><b>g2o</b>: 정점(vertex) 클래스의 <code>oplusImpl(const double* update)</code>에서 ⊕를 직접 구현한다. <code>VertexSE3Expmap</code>은 T ← exp(δ<sup>∧</sup>)·T, 즉 왼쪽 섭동이다.</li>
+    <li><b>GTSAM</b>: 모든 변수 타입이 <code>retract</code>(⊕)와 <code>localCoordinates</code>(⊖)를 가진다. 기본은 오른쪽 섭동이다.</li>
+  </ul>
+  <p>세 라이브러리의 섭동 방향과 벡터 순서가 서로 다르다는 점을 다시 강조해 둠. 야코비안을 직접 짤 때는 그 라이브러리의 ⊕와 맞춰야 한다.</p>
+
+  <h2>9. 로버스트 커널</h2>
+  <h3>제곱은 이상치에 약하다</h3>
+  <p>최소제곱은 오차를 제곱해서 더하므로, 오차 10인 측정 하나가 오차 1인 측정 100개와 같은 벌을 받는다. 4강에서 본 것처럼 가우시안의 꼬리는 아주 얇아서 3σ 밖이 거의 없다고 가정하는데, 잘못된 특징점 매칭은 10σ, 100σ씩 벗어난다. 그런 측정 몇 개가 결과 전체를 끌고 가는 것이 최소제곱의 약점이다. 12절 코드에서 20개 중 4개의 잘못된 매칭이 pose를 90 cm 가까이 틀리게 만드는 것을 보게 됨.</p>
+
+  <h3>커널 함수</h3>
+  <p>해결책은 큰 오차의 벌을 제곱보다 천천히 늘리는 것이다. 각 잔차의 제곱 s = |e<sub>i</sub>|²에 함수 ρ를 씌운다.</p>
+<pre><code>F(x) = ½ Σ_i ρ( |e_i(x)|² )
+
+L2(제곱):  ρ(s) = s
+Huber:     ρ(s) = s                     (s ≤ k²)
+                  2k√s − k²             (s &gt; k²)     ← 큰 오차는 1차로만 증가
+Cauchy:    ρ(s) = k² log(1 + s/k²)                    ← 큰 오차는 로그로 증가</code></pre>
+  <p>Huber는 작은 오차에서는 제곱, 큰 오차에서는 절댓값처럼 행동함. Cauchy는 큰 오차의 영향이 거의 사라질 만큼 더 강하게 누른다. k는 "이보다 크면 이상치일 수 있다"는 경계이고, 백색화된 잔차라면 4강의 카이제곱 문턱에서 정하는 것이 자연스럽다. ORB-SLAM이 단안 관측에 Huber 커널을 쓰며 k = √5.991 ≈ 2.45로 두는 것이 그 예다.</p>
+
+  <h3>IRLS: 가중치로 바꾸어 풀기</h3>
+  <p>로버스트 비용도 가우스-뉴턴으로 풀 수 있음. 미분해 보면 각 잔차에 가중치 w<sub>i</sub>를 곱한 가중 최소제곱과 그래디언트가 같아진다.</p>
+<pre><code>w_i = ρ'( |e_i|² )
+
+L2:      w = 1
+Huber:   w = 1  (|e| ≤ k),     k/|e|  (|e| &gt; k)
+Cauchy:  w = 1 / (1 + |e|²/k²)
+
+H = Σ w_i J_iᵀ J_i,     g = Σ w_i J_iᵀ e_i</code></pre>
+  <p>매 반복마다 현재 잔차로 가중치를 다시 계산하고 가중 정규방정식을 푸는 것을 반복 재가중 최소제곱(IRLS)이라 한다. 큰 잔차를 가진 측정은 가중치가 작아져 목소리가 줄어든다. 12절 코드에서 이상치 4개의 평균 가중치가 Huber는 0.025, Cauchy는 0.001까지 떨어지는 것을 볼 수 있음.</p>
+  <div class="note"><b>커널은 초깃값을 대신하지 못한다:</b> 로버스트 커널은 볼록하지 않은 비용을 만들어서 지역 최솟값을 늘린다. 이상치가 절반 가까이 되거나 초깃값이 나쁘면, 커널은 오히려 정상 측정을 이상치로 보고 버릴 수도 있음. 그래서 SLAM 파이프라인은 보통 RANSAC으로 큰 이상치를 먼저 걸러 좋은 초깃값을 만들고(9강), 최적화 단계에서 커널로 남은 이상치를 처리하며, 최적화 후 카이제곱 검사로 이상치를 떼어 내고 다시 최적화하는 순서를 따른다. ORB-SLAM의 pose 최적화가 바로 "최적화 → 카이제곱으로 이상치 표시 → 다시 최적화"를 네 번 반복하는 구조다.</div>
+
+  <h2>10. 희소성, 슈어 보수, 게이지 자유도</h2>
+  <h3>H는 대부분 0이다</h3>
+  <p>번들 조정에서 잔차 하나(관측 하나)는 카메라 pose 하나와 3D 점 하나에만 의존한다. 그러면 그 잔차의 야코비안은 그 두 변수의 열에만 0이 아닌 값이 있고, JᵀJ도 그 두 변수의 블록에만 기여함. 카메라 100개, 점 1만 개라면 H는 (600 + 30000)² 크기지만 대부분이 0이다. 4강에서 정보 행렬이 희소하다고 했던 것이 바로 이 H다.</p>
+<pre><code>H = [ Hcc   Hcp ]     Hcc: 카메라끼리 (블록 대각)
+    [ Hpc   Hpp ]     Hpp: 점끼리 (3×3 블록 대각)   Hcp: 카메라와 점이 관측으로 연결된 곳만</code></pre>
+  <p>Hpp가 블록 대각이라 역행렬이 아주 싸다. 그래서 점 변수를 먼저 소거하고 카메라 변수만 남긴 작은 방정식을 푸는데, 이때 나오는 (Hcc − HcpHpp⁻¹Hpc)를 <b>슈어 보수</b>라 한다. 4강에서 정보 형태의 주변화에 필요하다고 했던 바로 그 계산이고, 10강에서 자세히 다룬다.</p>
+
+  <h3>게이지 자유도</h3>
+  <p>모든 카메라와 점을 함께 같은 만큼 옮기거나 돌려도 재투영 오차는 하나도 바뀌지 않음. 측정은 상대적인 관계만 알려 주기 때문이다. 이렇게 비용을 바꾸지 않는 변화 방향을 <b>게이지 자유도</b>라 하고, Visual SLAM에서는 3D 이동 3 + 회전 3, 단안이면 스케일 1까지 7개가 있다. 이 방향으로는 H의 고윳값이 0이라 H가 특이해짐.</p>
+  <p>해결 방법은 세 가지다. 첫 pose를 고정하거나(가장 흔함, g2o의 <code>setFixed(true)</code>, Ceres의 <code>SetParameterBlockConstant</code>), 4강처럼 첫 pose에 사전 분포 인자를 넣거나, LM의 λ가 특이성을 메우게 둔다. 마지막 방법은 동작은 하지만 해가 게이지 방향으로 조금씩 떠다닐 수 있음. 2D 라이다 SLAM에서 첫 노드를 고정하는 것도 같은 이유다.</p>
+
+  <h2>11. Ceres와 g2o의 구조</h2>
+  <p>두 라이브러리는 이 강의의 반복문을 구현한 것이고, 사용자가 줘야 하는 것은 거의 같음.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>개념</th><th>Ceres</th><th>g2o</th></tr></thead>
+    <tbody>
+      <tr><td>변수</td><td>파라미터 블록(double 배열)</td><td>정점(Vertex)</td></tr>
+      <tr><td>⊕</td><td>Manifold</td><td>oplusImpl()</td></tr>
+      <tr><td>잔차 e<sub>i</sub></td><td>CostFunction의 operator()</td><td>간선(Edge)의 computeError()</td></tr>
+      <tr><td>야코비안</td><td>자동 미분, 수치 미분, 해석적 Evaluate()</td><td>linearizeOplus(), 없으면 수치 미분</td></tr>
+      <tr><td>정보 행렬 Ω</td><td>잔차를 미리 백색화</td><td>setInformation()</td></tr>
+      <tr><td>로버스트 커널</td><td>LossFunction (HuberLoss, CauchyLoss)</td><td>RobustKernel (RobustKernelHuber)</td></tr>
+      <tr><td>알고리즘</td><td>LM, 도그레그 (trust_region_strategy_type)</td><td>OptimizationAlgorithmLevenberg, GaussNewton, Dogleg</td></tr>
+      <tr><td>선형 솔버</td><td>DENSE_QR, SPARSE_NORMAL_CHOLESKY, DENSE_SCHUR, SPARSE_SCHUR</td><td>LinearSolverDense, Eigen, CSparse, Cholmod</td></tr>
+    </tbody>
+  </table></div>
+  <p>선형 솔버를 고르는 기준도 이 강의 내용 그대로다. 변수가 수십 개면 조밀한 QR이나 콜레스키, 수천 개 이상이면 희소 콜레스키, 번들 조정처럼 카메라와 점이 나뉘는 구조면 슈어 보수를 쓰는 SCHUR 계열이다.</p>
+
+  <h2>12. 손으로 풀어보는 예제</h2>
+  <p>점 세 개 (x, y) = (0, 1.0), (1, 2.0), (2, 4.2)에 곡선 y = e<sup>ax</sup>를 맞추자. 변수는 a 하나이고, a = 0.5에서 시작함. 잔차와 야코비안은</p>
+<pre><code>e_i(a) = y_i − exp(a x_i)
+J_i    = ∂e_i/∂a = −x_i exp(a x_i)</code></pre>
+  <p><b>1회차</b>, a = 0.5</p>
+<pre><code>exp(a x) = (1, 1.6487, 2.7183)
+e        = (0, 0.3513, 1.4817)          F = ½ Σ e² = 1.1594
+J        = (0, −1.6487, −5.4366)
+H = Σ J² = 2.7183 + 29.5562 = 32.2745
+g = Σ J e = −0.5792 − 8.0554 = −8.6346
+Δa = −g / H = 0.2675                    a = 0.7675</code></pre>
+  <p><b>2회차</b>, a = 0.7675</p>
+<pre><code>exp(a x) = (1, 2.1545, 4.6417)
+e        = (0, −0.1545, −0.4417)        F = 0.1095
+H = 90.8219,   g = 4.4329
+Δa = −0.0488                            a = 0.7187</code></pre>
+  <p><b>3회차</b>, a = 0.7187: F = 0.00139, Δa = −0.0025, a = 0.7162. 그다음 Δa는 10⁻⁵ 아래로 떨어지고 F = 0.00115에서 멈춘다.</p>
+  <p>첫 스텝은 너무 멀리 갔음(0.7675). 출발점에서 곡선이 아직 덜 휘어 있어 선형 근사가 "더 가야 한다"고 판단했기 때문이다. 하지만 비용은 1.16에서 0.11로 크게 줄었고, 두 번째 스텝이 되돌아오며 세 번째부터는 아주 빠르게 수렴함. 해 근처에서 Δa가 0.0488 → 0.0025 → 0.00002로 대략 제곱씩 줄어드는 것이 가우스-뉴턴의 빠른 수렴이다. 최종 비용이 0이 아닌 이유는 세 점이 정확히 한 지수 곡선 위에 있지 않기 때문이다(2절의 "오차가 남는 것이 정상").</p>
+
+  <h2>13. 코드로 확인하기</h2>
+  <h3>1) 곡선 맞추기: 가우스-뉴턴과 LM</h3>
+  <p>『14강』의 고전 예제인 y = exp(ax² + bx + c)를 잡음 섞인 점 100개에 맞춘다. 참값은 (1, 2, 1)이다.</p>
+<pre><code>import numpy as np
+rng = np.random.default_rng(0)
+
+# 곡선 y = exp(a x² + b x + c) + 잡음 에서 (a, b, c)를 추정
+a0, b0, c0, sigma = 1.0, 2.0, 1.0, 1.0
+x = np.linspace(0, 1, 100, endpoint=False)
+y = np.exp(a0 * x**2 + b0 * x + c0) + rng.normal(0, sigma, x.size)
+
+def residual(p):                    # r_i = y_i − f(x_i; p)
+    return y - np.exp(p[0] * x**2 + p[1] * x + p[2])
+
+def jacobian(p):                    # ∂r_i/∂p  (100 × 3)
+    f = np.exp(p[0] * x**2 + p[1] * x + p[2])
+    return -np.stack([x**2 * f, x * f, f], axis=1)
+
+def cost(p):
+    r = residual(p); return 0.5 * r @ r
+
+def gauss_newton(p, iters=50, verbose=True):
+    for k in range(iters):
+        r, J = residual(p), jacobian(p)
+        H, g = J.T @ J, J.T @ r                # 정규방정식 H Δ = −g
+        dp = np.linalg.solve(H, -g)
+        p = p + dp
+        if verbose:
+            print("  GN %2d: 비용 %.6e  |Δ| %.1e  p = %s" % (k, cost(p), np.linalg.norm(dp), np.round(p, 4)))
+        if np.linalg.norm(dp) &lt; 1e-6: break
+    return p, k + 1
+
+def levenberg_marquardt(p, iters=200, lam=1e-3):
+    rejected = 0
+    for k in range(iters):
+        r, J = residual(p), jacobian(p)
+        H, g = J.T @ J, J.T @ r
+        while True:
+            dp = np.linalg.solve(H + lam * np.diag(np.diag(H)), -g)
+            pred = -(g @ dp + 0.5 * dp @ H @ dp)        # 선형 모델이 예측한 감소량
+            rho = (cost(p) - cost(p + dp)) / pred        # 실제 감소 / 예측 감소
+            if rho &gt; 0:                                  # 받아들임: λ를 줄여 GN 쪽으로
+                p = p + dp
+                lam *= max(1 / 3, 1 - (2 * rho - 1) ** 3)
+                break
+            lam *= 2; rejected += 1                      # 거절: λ를 키워 경사하강 쪽으로
+        if np.linalg.norm(dp) &lt; 1e-6: break
+    return p, k + 1, rejected
+
+print("출발점 (2, -1, 5), 가우스-뉴턴")
+gauss_newton(np.array([2.0, -1.0, 5.0]))
+
+start = np.array([10.0, -10.0, 0.0])
+p, n = gauss_newton(start.copy(), verbose=False)
+print("출발점 (10, -10, 0), 가우스-뉴턴: %d회, 비용 %.3e, p = %s" % (n, cost(p), np.round(p, 2)))
+p, n, rej = levenberg_marquardt(start.copy())
+print("출발점 (10, -10, 0), LM: %d회(거절 %d회), 비용 %.6e, p = %s" % (n, rej, cost(p), np.round(p, 4)))</code></pre>
+<pre><code>출발점 (2, -1, 5), 가우스-뉴턴
+  GN  0: 비용 1.885661e+05  |Δ| 9.9e-01  p = [ 2.0349 -0.9131  4.0142]
+  GN  1: 비용 1.784588e+04  |Δ| 9.9e-01  p = [ 2.0774 -0.6691  3.0509]
+  GN  2: 비용 1.085669e+03  |Δ| 1.1e+00  p = [ 1.9754 -0.0236  2.1432]
+  GN  3: 비용 7.972743e+01  |Δ| 1.5e+00  p = [1.4347 1.1768 1.3918]
+  GN  4: 비용 4.506536e+01  |Δ| 1.1e+00  p = [0.9108 2.0616 1.0166]
+  GN  5: 비용 4.471323e+01  |Δ| 1.6e-01  p = [0.8285 2.1937 0.965 ]
+  GN  6: 비용 4.471321e+01  |Δ| 7.1e-04  p = [0.8283 2.1943 0.9647]
+  GN  7: 비용 4.471321e+01  |Δ| 7.4e-06  p = [0.8283 2.1943 0.9647]
+  GN  8: 비용 4.471321e+01  |Δ| 7.9e-08  p = [0.8283 2.1943 0.9647]
+출발점 (10, -10, 0), 가우스-뉴턴: 50회, 비용 7.612e+46, p = [-286.03  360.93  -60.54]
+출발점 (10, -10, 0), LM: 17회(거절 16회), 비용 4.471321e+01, p = [0.8283 2.1943 0.9647]</code></pre>
+  <ul>
+    <li>(2, −1, 5)에서 출발한 가우스-뉴턴은 처음 네 번은 비용을 대략 10분의 1씩 줄이다가, 해 근처에서 |Δ|가 10⁻¹ → 10⁻³ → 10⁻⁵ → 10⁻⁷로 매번 100배쯤씩 줄어든다. 제곱씩 줄어드는 뉴턴법만큼은 아닌데, 잡음 때문에 해에서도 잔차가 커서 3절에서 버린 Σe<sub>i</sub>∇²e<sub>i</sub> 항이 완전히 작지는 않기 때문이다(5절).</li>
+    <li>결과 (0.83, 2.19, 0.96)이 참값 (1, 2, 1)과 다른 것은 최적화가 틀려서가 아니라 잡음(σ = 1) 때문이다. 이 데이터에 대해서는 이것이 진짜 최소제곱 해다.</li>
+    <li>(10, −10, 0)에서 출발하면 가우스-뉴턴은 비용이 10⁴⁶까지 폭주하며 발산함. 같은 출발점에서 LM은 16번 스텝을 거절하며 λ를 키웠다 줄였다 한 끝에 같은 해에 도착한다. 거절 횟수가 많다는 것은 처음에는 선형 근사가 거의 맞지 않았다는 뜻이다.</li>
+  </ul>
+
+  <h3>2) SE(2) pose 추정: 매니폴드 업데이트와 로버스트 커널</h3>
+  <p>로봇이 랜드마크 20개를 몸체 좌표로 관측했고, 그중 4개는 잘못된 매칭이다. pose를 T ← T·exp(δ)로 업데이트하는 가우스-뉴턴(8절)에 L2, Huber, Cauchy 가중치(9절)를 각각 써서 비교함. 먼저 해석적 야코비안을 같은 섭동 방향의 수치 미분으로 검산한다.</p>
+<pre><code>import numpy as np
+rng = np.random.default_rng(3)
+
+def rot(th):
+    c, s = np.cos(th), np.sin(th); return np.array([[c, -s], [s, c]])
+
+def exp_se2(d):                         # d = (ρx, ρy, φ) → (R, t), 3강 6절
+    rho, ph = d[:2], d[2]
+    if abs(ph) &lt; 1e-9: V = np.eye(2)
+    else: V = np.array([[np.sin(ph), -(1 - np.cos(ph))], [1 - np.cos(ph), np.sin(ph)]]) / ph
+    return rot(ph), V @ rho
+
+# 참 pose와 랜드마크. 로봇은 랜드마크를 몸체 좌표로 관측: z = Rᵀ(l − t) + v
+R_true, t_true = rot(np.deg2rad(30)), np.array([1.0, 0.5])
+L = rng.uniform(-5, 5, (20, 2))
+Z = (L - t_true) @ R_true + rng.normal(0, 0.05, L.shape)
+Z[:4] = rng.uniform(-5, 5, (4, 2))      # 앞 4개는 잘못된 매칭(이상치)
+
+def residuals(R, t):
+    q = (L - t) @ R                     # 예측 h_i = Rᵀ(l_i − t)
+    e = Z - q                           # e_i = z_i − h_i
+    J = np.zeros((len(L), 2, 3))        # 오른쪽 섭동 T·exp(δ)에 대한 ∂e/∂δ
+    J[:, :, :2] = np.eye(2)
+    J[:, 0, 2], J[:, 1, 2] = -q[:, 1], q[:, 0]
+    return e, J
+
+# 해석 야코비안을 수치 미분(같은 섭동 방향)으로 검사
+R, t = rot(0.3), np.array([0.2, -0.1])
+e0, J = residuals(R, t)
+Jn = np.zeros((len(L), 2, 3))
+for k in range(3):
+    d = np.zeros(3); d[k] = 1e-6
+    dR, dt = exp_se2(d)
+    e1, _ = residuals(R @ dR, t + R @ dt)
+    Jn[:, :, k] = (e1 - e0) / 1e-6
+print("해석 대 수치 야코비안 최대 차이: %.1e" % np.abs(J - Jn).max())
+
+def weight(u, kind, k):                 # IRLS 가중치 w(u), u = |e_i|
+    if kind == "L2": return np.ones_like(u)
+    if kind == "Huber": return np.where(u &lt;= k, 1.0, k / u)
+    if kind == "Cauchy": return 1.0 / (1.0 + (u / k) ** 2)
+
+def solve(kind, k=0.1, iters=30):
+    R, t = np.eye(2), np.zeros(2)
+    for it in range(iters):
+        e, J = residuals(R, t)
+        w = weight(np.linalg.norm(e, axis=1), kind, k)
+        H = np.einsum("n,nij,nik-&gt;jk", w, J, J)           # Σ w Jᵀ J
+        g = np.einsum("n,nij,ni-&gt;j", w, J, e)             # Σ w Jᵀ e
+        d = np.linalg.solve(H, -g)
+        dR, dt = exp_se2(d)
+        R, t = R @ dR, t + R @ dt                         # T ← T·exp(δ)
+        if np.linalg.norm(d) &lt; 1e-10: break
+    th = np.degrees(np.arctan2(R[1, 0], R[0, 0]))
+    return t, th, w
+
+print("참값: t = (1.000, 0.500), θ = 30.00°")
+for kind in ("L2", "Huber", "Cauchy"):
+    t, th, w = solve(kind)
+    print("%-6s t = (%.3f, %.3f), θ = %6.2f°   이상치 가중치 평균 %.3f, 정상 가중치 평균 %.3f"
+          % (kind, t[0], t[1], th, w[:4].mean(), w[4:].mean()))</code></pre>
+<pre><code>해석 대 수치 야코비안 최대 차이: 3.1e-06
+참값: t = (1.000, 0.500), θ = 30.00°
+L2     t = (0.381, -0.141), θ =  24.93°   이상치 가중치 평균 1.000, 정상 가중치 평균 1.000
+Huber  t = (0.987, 0.487), θ =  29.72°   이상치 가중치 평균 0.025, 정상 가중치 평균 0.960
+Cauchy t = (1.011, 0.501), θ =  29.86°   이상치 가중치 평균 0.001, 정상 가중치 평균 0.717</code></pre>
+  <ul>
+    <li>야코비안 검산의 차이 3×10⁻⁶은 전진 차분의 ε = 10⁻⁶ 크기와 같은 수준이라 해석적 미분이 맞다고 볼 수 있음. 중앙 차분으로 바꾸면 차이가 훨씬 작아진다.</li>
+    <li>L2는 이상치 4개에 끌려가 위치가 약 90 cm, 각도가 5° 틀림. 이상치도 정상 측정과 똑같은 가중치 1을 받았기 때문이다.</li>
+    <li>Huber와 Cauchy는 이상치의 가중치를 거의 0으로 만들어 참값 근처를 찾는다. Cauchy는 정상 측정의 가중치도 0.72로 조금 깎는데, k = 0.1이 잡음 σ = 0.05에 비해 작아서 정상 잔차의 일부도 "약간 의심스럽게" 보기 때문이다. k를 고르는 감각이 필요한 이유다.</li>
+  </ul>
+
+  <h3>C++ (Ceres): 곡선 맞추기</h3>
+  <p>같은 곡선 맞추기를 Ceres로 쓰면 다음과 같음. 잔차를 템플릿 함수로 쓰면 자동 미분이 야코비안을 만들고, LM과 선형 솔버 선택은 옵션 한 줄이다.</p>
+<pre><code>#include &lt;ceres/ceres.h&gt;
+
+struct CurveResidual {
+  CurveResidual(double x, double y) : x_(x), y_(y) {}
+  template &lt;typename T&gt;
+  bool operator()(const T* const abc, T* residual) const {
+    residual[0] = T(y_) - ceres::exp(abc[0] * T(x_ * x_) + abc[1] * T(x_) + abc[2]);
+    return true;
+  }
+  const double x_, y_;
+};
+
+// abc = {2, -1, 5}에서 시작
+ceres::Problem problem;
+for (int i = 0; i &lt; N; ++i) {
+  problem.AddResidualBlock(
+      new ceres::AutoDiffCostFunction&lt;CurveResidual, 1, 3&gt;(new CurveResidual(xs[i], ys[i])),
+      nullptr,          // 로버스트 커널: new ceres::HuberLoss(1.0) 등
+      abc);
+}
+ceres::Solver::Options options;
+options.linear_solver_type = ceres::DENSE_QR;
+options.trust_region_strategy_type = ceres::LEVENBERG_MARQUARDT;
+ceres::Solver::Summary summary;
+ceres::Solve(options, &amp;problem, &amp;summary);
+std::cout &lt;&lt; summary.BriefReport() &lt;&lt; "\n";</code></pre>
+  <div class="note"><b>Summary를 읽는 습관:</b> Ceres의 <code>FullReport()</code>는 반복마다 비용, 그래디언트 크기, 스텝 크기, 신뢰 영역 반경, 선형 솔버 시간을 보여 줌. 비용이 줄지 않는데 반복이 계속되거나, 스텝이 계속 거절되면(신뢰 영역 반경이 줄어듦) 야코비안이 틀렸거나 초깃값이 나쁘다는 신호다. 처음 문제를 세울 때는 이 표를 꼭 한 번 읽어 보자.</div>
+
+  <h2>14. 디버깅 체크리스트</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>증상</th><th>의심할 것</th></tr></thead>
+    <tbody>
+      <tr><td>첫 반복부터 비용이 늘어남</td><td>잔차 부호와 야코비안 부호 불일치(e = z − h인데 J = ∂h/∂x를 씀)</td></tr>
+      <tr><td>수렴은 하는데 아주 느림</td><td>야코비안 일부가 틀림, 수치 미분의 ε가 부적절, 변수 스케일 차이</td></tr>
+      <tr><td>H가 특이하다는 에러</td><td>게이지 자유도 미고정, 관측되지 않은 변수, 한 줄로 놓인 측정</td></tr>
+      <tr><td>LM이 스텝을 계속 거절함</td><td>야코비안 오류, 또는 초깃값이 너무 멀어 선형 근사가 무의미</td></tr>
+      <tr><td>결과가 이상치 쪽으로 끌려감</td><td>로버스트 커널 없음, 또는 k가 너무 큼</td></tr>
+      <tr><td>정상 측정까지 버려짐</td><td>k가 너무 작음, 정보 행렬 스케일(σ와 σ²) 혼동</td></tr>
+      <tr><td>회전이 회전 행렬이 아니게 됨</td><td>pose를 덧셈으로 업데이트, 매니폴드 미지정</td></tr>
+      <tr><td>매번 다른 답이 나옴</td><td>지역 최솟값, 초깃값 의존. 초기화 단계 점검</td></tr>
+    </tbody>
+  </table></div>
+  <p>첫 줄은 정말 자주 나옴. 잔차를 e = z − h로 정의했다면 ∂e/∂x = −∂h/∂x다. 이 강의는 e를 기준으로 J를 정의했으니 J = ∂e/∂x로 일관되게 쓰면 정규방정식의 부호(HΔx = −Jᵀe)가 맞는다. 라이브러리에 따라 e = h − z로 정의하기도 하니 처음 한 번은 수치 미분과 비교해 확인하자.</p>
+
+  <h2>15. 핵심 정리</h2>
+  <ol class="sum">
+    <li>가우시안 MAP 추정은 F(x) = ½Σ eᵀΩe의 최소화. SLAM의 모든 백엔드가 이 꼴</li>
+    <li>선형 최소제곱의 해는 정규방정식 AᵀAθ = Aᵀy. 기하학적으로 열공간으로의 직교 투영</li>
+    <li>(AᵀA)⁻¹을 직접 구하지 말고 콜레스키, QR, SVD로 풂. AᵀA는 조건수를 제곱함</li>
+    <li>그래디언트 g = Jᵀe, 헤시안 ≈ JᵀJ. 잔차를 선형화하면 비용이 이차식이 됨</li>
+    <li>경사하강은 안정적이지만 느림. 뉴턴은 빠르지만 이차 미분이 필요하고 위험함</li>
+    <li>가우스-뉴턴: JᵀJΔx = −Jᵀe. 빠르고 하강 방향이 보장되지만 스텝 조절이 없음</li>
+    <li>LM: (JᵀJ + λD)Δx = −Jᵀe. 이득 비율 ρ로 λ를 조절해 GN과 경사하강 사이를 오감</li>
+    <li>야코비안은 해석적으로 짜고 수치 미분으로 검산. Ceres 자동 미분은 이원수로 정확한 미분을 줌</li>
+    <li>pose는 x ⊕ δ로 업데이트. 야코비안의 섭동 방향과 ⊕의 방향을 맞춤</li>
+    <li>로버스트 커널(Huber, Cauchy)은 IRLS 가중치로 이상치의 목소리를 줄임. 초깃값을 대신하지는 못함</li>
+    <li>H는 희소하고 슈어 보수로 빠르게 풂. 게이지 자유도는 첫 pose 고정 등으로 없앰</li>
+  </ol>
+
+  <h2>16. 더 읽을거리</h2>
+  <ul>
+    <li>『Visual SLAM 14강』 6장 비선형 최적화: 이 강의와 같은 순서로 가우스-뉴턴과 LM을 설명하고, 같은 곡선 맞추기 예제를 직접 구현, Ceres, g2o 세 가지로 풀어 봄.</li>
+    <li>Madsen, Nielsen, Tingleff, 「Methods for Non-Linear Least Squares Problems」: 40쪽 남짓한 강의 노트. LM의 λ 갱신 규칙과 도그레그를 가장 깔끔하게 정리한 자료.</li>
+    <li>Nocedal, Wright, 『Numerical Optimization』 10장 최소제곱 문제: 신뢰 영역과 선형 탐색의 이론을 엄밀하게 다룬다.</li>
+    <li>Ceres Solver 공식 문서의 Tutorial과 「Modeling Non-linear Least Squares」: Manifold, LossFunction, 선형 솔버 선택 가이드가 자세함.</li>
+    <li>Zhang, 「Parameter Estimation Techniques: A Tutorial with Application to Conic Fitting」: 로버스트 추정(M-estimator)과 IRLS를 컴퓨터 비전 관점에서 설명한 고전.</li>
+  </ul>
+  <p><b>다음 강 예고</b>: 파트 1 수학 기초가 끝났음. 6강부터는 카메라 기하로 들어간다. 첫 주제는 3D 점이 어떻게 이미지의 픽셀이 되는가, 즉 핀홀 카메라 모델과 렌즈 왜곡이다. 1강의 좌표 변환으로 점을 카메라 좌표로 옮기고, 이번 강의의 최소제곱으로 카메라의 내부 파라미터를 보정하는 과정까지 이어짐.</p>
+
+  <h2>연습문제</h2>
+  <p>답을 아래 칸에 적어 두자. 적은 답은 이 브라우저에 저장되고, <b>답안 전체 복사</b>를 누르면 모든 답을 한 번에 복사할 수 있음. 해설은 6강이 열릴 때 이 페이지에 함께 추가됨. 1~4번은 필수, 5번은 도전 문제다.</p>
+  <div class="ex"><h4>문제 1 · 계산</h4><p>점 (0, 1), (1, 2), (2, 2)에 직선 y = ax + b를 맞추자. A와 y를 적고 정규방정식 AᵀAθ = Aᵀy를 손으로 풀어 a, b를 구하자. 그리고 남은 오차 벡터 r = y − Aθ가 A의 두 열과 수직(Aᵀr = 0)인지 확인하자.</p><label for="a1">내 답</label><textarea id="a1"></textarea></div>
+  <div class="ex"><h4>문제 2 · 개념</h4><p>가우스-뉴턴의 H = JᵀJ가 항상 양의 준정부호임을 보이고, 그 결과 Δx가 언제나 하강 방향(gᵀΔx ≤ 0)이 된다는 것을 설명하자. 그런데도 가우스-뉴턴이 한 스텝 뒤 비용이 늘어날 수 있는 이유는 무엇인가?</p><label for="a2">내 답</label><textarea id="a2"></textarea></div>
+  <div class="ex"><h4>문제 3 · 계산</h4><p>12절 예제의 1회차(a = 0.5, H = 32.27, g = −8.635)에서 가우스-뉴턴 대신 레벤버그 방식 (H + λ)Δa = −g로 λ = 32.27(H와 같은 값)을 써서 Δa를 구하자. 새 a에서의 비용을 계산하고 가우스-뉴턴의 첫 스텝(a = 0.7675, F = 0.1095)과 비교해, λ가 큰 스텝이 어떤 성격을 갖는지 설명하자.</p><label for="a3">내 답</label><textarea id="a3"></textarea></div>
+  <div class="ex"><h4>문제 4 · 함정</h4><p>실험실에서 아래쪽 출발점을 고르면 LM도 지역 최솟값에 빠진다. 누군가 "λ를 아주 크게 하면 LM이 경사하강처럼 되니 전역 최솟값을 찾을 것"이라고 말했음. 이 주장이 틀린 이유를 설명하고, 실제 SLAM에서는 이 문제를 어떻게 피하는지 적어 보자.</p><label for="a4">내 답</label><textarea id="a4"></textarea></div>
+  <div class="ex"><h4>문제 5 · 도전</h4><p>(1) Huber 커널 ρ(s)에서 IRLS 가중치 w = ρ'(s)가 |e| ≤ k일 때 1, |e| &gt; k일 때 k/|e|가 됨을 보이자(s = |e|²). (2) 1차원 위치 x를 측정 다섯 개 z = (1.0, 1.1, 0.9, 1.0, 6.0)으로 추정할 때 L2 해(평균)를 구하고, Huber(k = 0.5)로 IRLS를 손으로 두세 번 돌려 해가 어디로 가는지 보이자. 출발점은 L2 해로 하자.</p><label for="a5">내 답</label><textarea id="a5"></textarea></div>
+  <div class="bar"><button class="btn pri" id="copyAns" type="button">답안 전체 복사</button><label class="done"><input type="checkbox" id="doneChk"> 이 강의 완료로 표시</label><span class="flash" id="ansMsg"></span></div>
+
+  <nav class="pn" id="pn" aria-label="이전 다음 강의"></nav>
+</article>
+<aside class="toc" id="toc" aria-label="목차"></aside>
+</div>
+
+<footer class="band foot"><div class="in"><span>Visual SLAM 강의노트 · 진도와 답안은 이 브라우저에만 저장됨.</span><a href="../index.html">홈으로</a></div></footer>
+
+<script src="../assets/app.js"></script>
+<script src="../assets/lesson-05.js"></script>
+<script>{ window.SLAM.lessonPage(5); }</script>
+</body>
+</html>
