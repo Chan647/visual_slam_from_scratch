@@ -1,0 +1,582 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>9강 삼각측량과 PnP · Visual SLAM 강의노트</title>
+<meta name="claude:search" content="Visual SLAM 강의노트 9강. 선형 삼각측량(DLT)과 재투영 오차 최소화, 시차와 깊이 정밀도, 역깊이 표현, PnP 문제, DLT PnP, P3P, EPnP, SE(3) 위의 가우스-뉴턴과 재투영 오차 야코비안, RANSAC과 PnP, ICP를 다루는 한국어 강의 페이지. 삼각측량 불확실성 실험실, 손 계산 예제, numpy 코드, 연습문제가 있음.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;700&family=Noto+Sans+KR:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-root="../">
+<header class="top"><div class="top-in">
+  <a class="logo" href="../index.html"><i></i>Visual SLAM 강의노트</a>
+  <nav class="menu" aria-label="주 메뉴"><a href="../index.html">홈</a><a href="../index.html#curriculum">커리큘럼</a><a href="../index.html#how">공부 방법</a><a href="lesson-08.html">8강</a><a href="lesson-09.html" aria-current="page">9강</a></nav>
+</div></header>
+
+<div class="doc">
+<article>
+  <p class="crumb"><a href="../index.html#curriculum">커리큘럼</a> › 파트 2 · 카메라 기하 › 9강</p>
+  <h1>삼각측량과 PnP</h1>
+  <p class="lede">8강에서 두 카메라의 상대 pose를 얻었다. 이제 두 가지 일이 남았다. 하나는 그 pose로 대응점들의 3D 위치를 계산해 지도를 만드는 삼각측량이고, 다른 하나는 만들어진 지도의 3D 점과 새 이미지의 2D 점을 이어 새 카메라의 pose를 구하는 PnP다. 단안 SLAM은 처음 한 번만 8강의 방법으로 초기화하고, 그 뒤로는 이 두 가지를 번갈아 하며 굴러간다. 이 강의는 삼각측량의 선형 해와 정밀도, 시차가 왜 중요한지를 먼저 다루고, PnP의 DLT, P3P, EPnP, 그리고 SE(3) 위의 가우스-뉴턴까지 이어 간다. 마지막 정밀화 단계에서 유도하는 재투영 오차의 야코비안은 10강의 번들 조정에서 그대로 다시 쓰인다.</p>
+
+  <div class="goal">
+    <div><b>이 강의를 마치면</b><ul>
+      <li>선형 삼각측량을 유도하고 카메라 N대로 확장함</li>
+      <li>깊이 오차가 거리의 제곱에 비례하고 기준선에 반비례하는 이유를 설명함</li>
+      <li>시차각으로 삼각측량 결과를 받아들일지 판단함</li>
+      <li>역깊이 표현이 먼 점에 유리한 이유를 설명함</li>
+      <li>DLT, P3P, EPnP의 원리와 장단점을 비교함</li>
+      <li>재투영 오차의 pose 야코비안 2×6을 유도하고 가우스-뉴턴으로 PnP를 정밀화함</li>
+      <li>RANSAC과 PnP를 결합해 이상치가 섞인 대응에서 pose를 구함</li>
+    </ul></div>
+    <div><b>준비물</b><p>3강의 SE(3), 지수 사상, 왼쪽 섭동. 4강의 카이제곱 문턱. 5강의 가우스-뉴턴과 정규 방정식. 6강의 투영 모델과 투영 야코비안. 8강의 SVD로 Ax = 0을 푸는 방법과 RANSAC.</p><b>예상 시간</b><p>읽기 2시간 30분, 예제와 코드 1시간 30분, 연습문제 1시간</p></div>
+  </div>
+
+  <div class="lab">
+    <div class="fig" role="img" aria-label="위에서 본 두 카메라와 점 P, 각 카메라의 광선 불확실성 쐐기와 두 쐐기가 겹치는 영역을 그린 그림"><svg id="svg9"></svg></div>
+    <div class="panel">
+      <div class="res"><b>시차각</b><span class="big" id="res9"></span></div>
+      <div class="ctl"><label for="b9">기준선 b <output id="b9o"></output></label><input type="range" id="b9" min="0.02" max="1" step="0.01" value="0.3"></div>
+      <div class="ctl"><label for="z9">점의 깊이 Z <output id="z9o"></output></label><input type="range" id="z9" min="1" max="30" step="0.5" value="6"></div>
+      <div class="ctl"><label for="x9">점의 옆 위치 <output id="x9o"></output></label><input type="range" id="x9" min="-3" max="3" step="0.1" value="0.5"></div>
+      <div class="ctl"><label for="sig9">픽셀 잡음 σ <output id="sig9o"></output></label><input type="range" id="sig9" min="0.2" max="3" step="0.1" value="1"></div>
+      <div class="bar" style="margin-top:0"><button class="btn" id="narrow9" type="button">짧은 기준선</button><button class="btn" id="wide9" type="button">긴 기준선</button><button class="btn" id="far9" type="button">먼 점</button><button class="btn" id="reset9" type="button">처음으로</button></div>
+    </div>
+  </div>
+  <div class="mats" id="mats9"></div>
+  <p class="cap">실험실: 위에서 내려다본 장면이다. 아래쪽 두 네모가 카메라, 검은 점이 실제 3D 점 P다. 픽셀 좌표가 σ만큼 흔들리면 광선의 방향은 σ/f 라디안만큼 흔들리므로 광선은 파란 쐐기가 된다. 두 쐐기가 겹치는 빨간 사각형이 P가 있을 수 있는 영역이고, 그 사각형이 깊이 방향으로 길게 늘어난다는 점이 이 강의의 핵심이다. <b>짧은 기준선</b>을 누르면 시차각이 0.47°로 떨어지며 사각형이 3.9 m부터 13 m까지 길어진다. 참 깊이 6 m보다 먼 쪽으로 훨씬 길게 늘어나는 비대칭도 보자(7절). 그 상태에서 깊이를 더 늘리면 쐐기 경계가 앞쪽에서 만나지 않아 깊이의 위쪽 끝이 무한대가 된다. <b>먼 점</b>은 깊이를 25 m로 옮겨 같은 효과를 보여 준다. 거리를 2배로 하면 깊이 오차는 4배가 됨을 오른쪽 아래 표에서 확인하자(5절).</p>
+
+  <h2>1. 지도 만들기와 위치 찾기</h2>
+  <p>Visual SLAM의 프론트엔드는 두 문제를 끊임없이 번갈아 푼다.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>문제</th><th>아는 것</th><th>모르는 것</th><th>이 강의</th></tr></thead>
+    <tbody>
+      <tr><td>삼각측량(triangulation)</td><td>카메라 pose 여러 개, 각 이미지의 대응점</td><td>점의 3D 위치</td><td>2~7절</td></tr>
+      <tr><td>PnP(Perspective-n-Point)</td><td>3D 점들과 그 점들이 찍힌 2D 위치, K</td><td>카메라 pose</td><td>8~13절</td></tr>
+    </tbody>
+  </table></div>
+  <p>둘은 서로의 거울상이다. 삼각측량은 카메라를 고정하고 점을 움직여 재투영 오차를 줄이고, PnP는 점을 고정하고 카메라를 움직여 같은 오차를 줄인다. 둘을 동시에 움직이면 10강의 번들 조정이 된다. 그래서 이 강의에서 다루는 오차 함수와 야코비안은 10강에서 하나로 합쳐진다.</p>
+<pre><code>초기화 (8강)        트래킹 (9강 PnP)            매핑 (9강 삼각측량)
+두 장 → R, t   →   새 프레임 ← 지도 점들   →   새 키프레임의 새 대응 → 새 지도 점
+   ↓ 삼각측량                    ↑__________________________________|
+ 첫 지도</code></pre>
+
+  <h2>2. 삼각측량의 기하</h2>
+  <p>카메라 1과 2의 pose(T<sub>1</sub>, T<sub>2</sub>)와 대응점 u<sub>1</sub>, u<sub>2</sub>를 알면, 각 대응점은 카메라 중심에서 뻗어 나가는 광선 하나를 정한다(6강 5절의 역투영). 점 P는 두 광선의 교점이다. 문제는 잡음 때문에 두 광선이 3D에서 정확히 만나지 않는다는 것이다. 엇갈린 두 직선이 되며, 그러면 "교점"을 어떻게 정의할지가 방법을 가른다.</p>
+  <ul>
+    <li><b>중점법</b>(midpoint): 두 광선 사이의 가장 짧은 선분을 찾아 그 중점을 P로 둔다. 기하적으로 직관적이지만 3D 거리로 오차를 재므로, 먼 카메라의 오차와 가까운 카메라의 오차를 같은 무게로 다룬다는 문제가 있음.</li>
+    <li><b>선형 삼각측량</b>(DLT): 투영 식을 선형 방정식으로 바꿔 SVD로 푼다(3절). 가장 널리 쓰이고 카메라 여러 대로 쉽게 확장된다.</li>
+    <li><b>최적 삼각측량</b>: 측정이 실제로 일어나는 곳, 즉 이미지 평면에서의 재투영 오차를 최소화한다(4절). 픽셀 잡음이 가우시안이면 이것이 최대 우도 추정(4강)이다.</li>
+  </ul>
+
+  <h2>3. 선형 삼각측량</h2>
+  <h3>유도</h3>
+  <p>카메라 i의 투영 행렬을 P<sub>i</sub> = K[R<sub>i</sub> | t<sub>i</sub>](3×4, 6강 4절), 3D 점을 동차 좌표 X = (X, Y, Z, 1)로 쓰자. 투영 식 λu = P<sub>i</sub>X에서 λ를 없애기 위해 양변에 u와의 외적을 취한다. u × u = 0이므로</p>
+<pre><code>u × (P X) = 0       (P의 행을 p1ᵀ, p2ᵀ, p3ᵀ, u = (u, v, 1)로 쓰면)
+
+[ u p3ᵀ − p1ᵀ ]
+[ v p3ᵀ − p2ᵀ ] X = 0          ← 셋째 식은 앞의 두 식의 일차결합이라 버림</code></pre>
+  <p>카메라 한 대가 X에 대한 선형 식 두 개를 준다. 카메라 두 대면 4×4 행렬 A, N대면 2N×4 행렬 A가 되고 AX = 0을 풀면 된다. 8강의 8점 알고리즘과 같은 방식으로, |X| = 1 조건에서 |AX|를 최소화하는 해는 A의 가장 작은 특이값에 대응하는 오른쪽 특이 벡터다. 마지막에 넷째 성분으로 나눠 (X, Y, Z)를 얻는다.</p>
+  <h3>주의할 점</h3>
+  <ul>
+    <li><b>무한히 먼 점</b>: 넷째 성분 w가 0에 가까우면 점이 매우 멀거나 두 광선이 거의 평행하다는 뜻이다. 그대로 나누면 수치가 폭주하므로, w가 작으면 그 점을 버리거나 7절의 역깊이로 다룬다.</li>
+    <li><b>최소화하는 오차</b>: |AX|는 대수적 오차다. 행마다 그 카메라에서 본 점의 깊이가 곱해져 있어서(λ를 없앤 대가), 깊이가 카메라마다 크게 다르면 가까운 카메라의 식에 무게가 덜 실린다. 기하적 의미가 분명한 오차는 4절의 재투영 오차다.</li>
+    <li><b>좌표 정규화</b>: 픽셀 좌표 대신 정규화 좌표(K⁻¹u)와 [R | t]로 A를 만들면 조건수가 좋아진다. 8강 6절의 하틀리 정규화와 같은 이유다.</li>
+  </ul>
+
+  <h2>4. 재투영 오차를 최소화하는 삼각측량</h2>
+  <p>픽셀 잡음이 독립인 가우시안이면, 최대 우도 해는 모든 카메라에서의 재투영 오차 제곱합을 최소화하는 점이다.</p>
+<pre><code>X* = argmin Σ_i | π(T_i X) − u_i |²          π: 6강의 투영 함수</code></pre>
+  <p>5강의 가우스-뉴턴으로 푼다. 3D 점에 대한 야코비안은 6강 13절의 투영 야코비안에 회전을 곱한 것이다. 카메라 좌표의 점을 P' = (X', Y', Z') = R<sub>i</sub>X + t<sub>i</sub>로 쓰면</p>
+<pre><code>∂π/∂P' = [ fx/Z'    0     −fx X'/Z'² ]          ∂P'/∂X = R_i
+         [  0     fy/Z'   −fy Y'/Z'² ]
+
+J_i = ∂π/∂P' · R_i         (2×3),    H = Σ J_iᵀ J_i,   g = Σ J_iᵀ r_i,   X ← X − H⁻¹ g</code></pre>
+  <p>선형 해를 초깃값으로 쓰면 보통 두세 번 반복으로 수렴한다. 카메라가 두 대이면 하틀리와 스텀(Hartley-Sturm)의 최적 삼각측량이 6차 다항식 하나를 풀어 전역 최적해를 바로 준다. 다만 실제 SLAM에서 점 하나의 위치를 따로 정밀하게 다듬는 일은 드물고, 10강의 번들 조정이 pose와 함께 한꺼번에 다듬는다.</p>
+  <p>16절 코드에서 카메라 다섯 대로 비교해 보면, 다섯 장을 모두 쓴 선형 해(19.8 cm)가 양 끝 두 장만 쓴 해(23.3 cm)보다 확실히 낫고, 재투영 오차를 최소화해도 3D 오차는 거의 같다. 이 배치처럼 점까지의 깊이가 카메라마다 비슷하면 대수적 오차와 기하적 오차의 차이가 작기 때문이다. 즉 정확도를 가장 크게 좌우하는 것은 풀이 방법보다 <b>얼마나 많은 시점에서, 얼마나 넓은 기준선으로 보았느냐</b>다. 그것이 다음 절의 주제다.</p>
+
+  <h2>5. 시차와 깊이 정밀도</h2>
+  <h3>스테레오 공식에서 출발</h3>
+  <p>가장 단순한 경우, 회전 없이 옆으로 b만큼 떨어진 두 카메라(8강 12절)를 보자. 같은 점이 두 이미지에서 같은 행에 찍히고, 가로 위치의 차이 d = u<sub>1</sub> − u<sub>2</sub>를 시차(disparity)라 한다. 닮은 삼각형에서</p>
+<pre><code>Z = f b / d</code></pre>
+  <p>시차가 σ<sub>d</sub>만큼 틀리면 깊이는 얼마나 틀릴까? Z를 d로 미분하면(4강 6절의 1차 오차 전파)</p>
+<pre><code>|∂Z/∂d| = f b / d² = Z² / (f b)
+
+σ_Z ≈ Z² σ_d / (f b)</code></pre>
+  <p>이 식 하나에 삼각측량의 성질이 다 들어 있다.</p>
+  <ul>
+    <li><b>거리의 제곱</b>: 거리가 2배면 깊이 오차는 4배다. 먼 점일수록 깊이를 믿기 어려움.</li>
+    <li><b>기준선에 반비례</b>: 기준선을 5배로 늘리면 오차가 5분의 1로 준다. 넓게 떨어진 두 시점에서 봐야 깊이가 잘 정해진다.</li>
+    <li><b>초점 거리에 반비례</b>: 망원 렌즈(f가 큼)는 같은 픽셀 잡음이 더 작은 각도에 해당하므로 깊이가 더 정밀하다. 대신 시야가 좁아짐(6강).</li>
+    <li><b>픽셀 잡음에 비례</b>: 서브픽셀 정밀도의 특징점(7강)이 곧 깊이 정밀도다.</li>
+  </ul>
+  <p>16절 코드는 이 공식을 실험으로 확인한다. 픽셀 잡음 0.5 px이면 두 이미지의 시차 잡음은 √2·0.5 px이고, 기준선 0.1 m일 때 1 m, 2 m, 5 m, 10 m에서 실험한 깊이 오차(0.016, 0.062, 0.396, 1.605 m)가 공식(0.016, 0.063, 0.393, 1.571 m)과 거의 같다. 기준선 0.1 m, 깊이 20 m에서는 시차가 2.25 px로 잡음과 비슷한 크기라 오차가 6 m를 넘고, 점의 1.8%는 카메라 뒤나 60 m 너머로 튀어 나간다. 이런 점을 지도에 넣으면 트래킹 전체가 흔들린다.</p>
+  <h3>시차각</h3>
+  <p>일반적인 배치에서는 기준선과 거리를 따로 보는 것보다 두 광선 사이의 각도, <b>시차각</b>(parallax angle) α 하나로 보는 것이 편하다. 기준선이 b이고 점이 정면 거리 Z에 있으면 α ≈ b/Z(라디안)이므로 위 공식은</p>
+<pre><code>σ_Z / Z ≈ σ_d / (f α)          (상대 깊이 오차는 시차각에 반비례)</code></pre>
+  <p>f = 450 px, σ<sub>d</sub> = 1 px이면 시차각 1°(0.0175 rad)에서 상대 오차가 약 13%, 5°에서 약 2.5%다. 실험실에서 기준선과 깊이를 바꿔 가며 시차각과 빨간 사각형의 길이를 함께 보자. 시차각이 같으면 사각형의 상대적인 길이도 거의 같다.</p>
+  <div class="note"><b>ORB-SLAM의 시차 검사:</b> 새 맵 포인트를 만들 때 두 광선의 코사인이 0.9998보다 크면(시차각 약 1.15° 미만) 삼각측량하지 않는다. 단안 초기화에서는 시차각 1° 이상인 점이 충분히 많아야 초기화를 받아들인다(8강 7절). 이 숫자들은 모두 위의 상대 오차 계산에서 나온 실용적인 경계다.</div>
+
+  <h2>6. 삼각측량 결과의 검사</h2>
+  <p>SLAM에서 삼각측량한 점은 바로 지도에 넣지 않고 몇 가지 검사를 통과시킨다. ORB-SLAM의 <code>LocalMapping::CreateNewMapPoints</code>를 기준으로 정리하면</p>
+  <ol>
+    <li><b>시차</b>: 위에서 본 시차각 검사.</li>
+    <li><b>양의 깊이</b>: 두 카메라 모두에서 Z' &gt; 0(8강의 치랄리티).</li>
+    <li><b>재투영 오차</b>: 각 카메라에서 재투영 오차 제곱이 카이제곱 자유도 2의 95% 문턱 5.991σ² 미만(4강). σ는 그 특징점이 검출된 피라미드 레벨의 스케일에 비례하게 잡는다.</li>
+    <li><b>스케일 일관성</b>: 두 카메라에서 점까지의 거리 비가 두 특징점의 피라미드 레벨 비와 크게 어긋나면 버림. 가까이서 작게 찍힌 특징과 멀리서 크게 찍힌 특징이 같은 점이라는 매칭은 의심스럽기 때문이다.</li>
+    <li><b>이후의 관찰</b>: 새 점은 다음 몇 키프레임 동안 예상한 만큼 다시 관측되지 않으면 지운다(<code>MapPointCulling</code>, 11강).</li>
+  </ol>
+
+  <h2>7. 역깊이 표현</h2>
+  <p>5절에서 깊이 오차가 Z²에 비례함을 보았다. 깊이 대신 그 역수 ρ = 1/Z로 쓰면 어떻게 될까?</p>
+<pre><code>ρ = d / (f b)       →      σ_ρ = σ_d / (f b)          (거리와 무관한 상수)</code></pre>
+  <p>역깊이의 불확실성은 거리와 상관없이 일정하다. 그래서 역깊이를 가우시안으로 두는 것이 깊이를 가우시안으로 두는 것보다 훨씬 정확한 근사가 된다. 깊이 Z의 실제 분포는 먼 쪽으로 꼬리가 긴 비대칭 분포인데(실험실의 빨간 사각형이 P보다 먼 쪽으로 더 길게 늘어나는 것을 보자), 역깊이로 바꾸면 거의 대칭이 됨. 또 무한히 먼 점도 ρ = 0으로 문제없이 표현된다. 별이나 먼 산처럼 깊이는 모르지만 방향 정보로 회전 추정에 쓸모 있는 점들을 버리지 않아도 된다.</p>
+  <p>그래서 점 하나를 "처음 관측한 카메라에서의 방향 + 역깊이"로 표현하는 역깊이 매개변수화(Civera 외, 2008)가 널리 쓰인다. 점 하나가 변수 1개(ρ)만 가지므로 최적화도 가볍다. VINS-Mono(14강), DSO, SVO, LSD-SLAM이 모두 이 방식을 쓰고, ORB-SLAM처럼 3D 좌표(X, Y, Z)를 직접 쓰는 시스템은 시차 검사로 먼 점을 처음부터 걸러 낸다.</p>
+
+  <h2>8. PnP 문제</h2>
+  <p>지도가 생기고 나면, 새 이미지마다 "지도의 3D 점 P<sub>i</sub>(월드 좌표)가 이미지의 u<sub>i</sub>에 찍혔다"는 대응이 n개 생긴다(지도 점의 기술자와 새 특징점의 기술자를 매칭해서, 11강). PnP는 이 대응으로 월드에서 카메라로의 변환 T<sub>cw</sub> = (R, t)를 구하는 문제다.</p>
+<pre><code>u_i ≈ π( R P_i + t ),     i = 1..n,     구하는 것: R, t (6자유도)</code></pre>
+  <p>대응 하나가 식 두 개(u, v)를 주므로 이론상 최소 3개의 대응이 필요하다. 그런데 3개로 풀면 해가 여러 개라 넷째 점으로 골라야 하고, 선형으로 풀려면 6개가 필요하다. 방법은 크게 세 부류로 나뉜다.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>방법</th><th>최소 점 수</th><th>특징</th><th>쓰임</th></tr></thead>
+    <tbody>
+      <tr><td>DLT</td><td>6</td><td>선형, 단순. 회전의 구조를 무시해서 부정확</td><td>교육용, 초깃값</td></tr>
+      <tr><td>P3P</td><td>3 (+1로 선택)</td><td>최소 해, 해 최대 4개</td><td>RANSAC 안의 가설 생성</td></tr>
+      <tr><td>EPnP</td><td>4</td><td>O(n), 점이 많아도 빠르고 정확</td><td>ORB-SLAM 재위치화, 초깃값</td></tr>
+      <tr><td>비선형 최적화</td><td>3</td><td>재투영 오차 최소화, 초깃값 필요</td><td>최종 정밀화(모션 전용 BA)</td></tr>
+    </tbody>
+  </table></div>
+
+  <h2>9. DLT로 푸는 PnP</h2>
+  <p>[R | t]의 12개 원소를 그냥 모르는 수로 두고 3절과 같은 외적 트릭을 쓴다. 정규화 좌표 x<sub>i</sub> = K⁻¹u<sub>i</sub> = (a, b, 1), M = [R | t]의 행을 m<sub>1</sub>ᵀ, m<sub>2</sub>ᵀ, m<sub>3</sub>ᵀ라 하면 대응 하나가</p>
+<pre><code>[ Xᵀ   0ᵀ   −a Xᵀ ]   [ m1 ]
+[ 0ᵀ   Xᵀ   −b Xᵀ ] · [ m2 ] = 0          (X = (X, Y, Z, 1), 2×12)
+                      [ m3 ]</code></pre>
+  <p>를 주고, 6개 이상 쌓아 SVD로 m을 구한다. 이렇게 얻은 왼쪽 3×3 블록은 회전 행렬이 아니다(9개 원소를 따로 풀었으니 직교성이 없음). 그래서 그 블록을 SVD해서 가장 가까운 회전 UVᵀ로 고치고, 특이값의 평균을 스케일로 보고 t를 나눈다. 16절 코드에서 점 6개로 푼 DLT는 재투영 오차가 15 px로 쓸 만하지 않고, 점 50개면 1.5 px까지 좋아진다. 6개로는 12개 미지수를 겨우 맞추는 수준이라 잡음에 매우 민감하기 때문이다. DLT는 원리를 이해하기에 좋고, 실제로는 다음 두 방법이 쓰인다.</p>
+
+  <h2>10. P3P</h2>
+  <h3>코사인 법칙</h3>
+  <p>점 3개 A, B, C로 푸는 최소 해다. 카메라 중심 O에서 세 점을 향한 단위 방향 벡터 j<sub>1</sub>, j<sub>2</sub>, j<sub>3</sub>는 픽셀 좌표에서 바로 계산되고(정규화 좌표를 단위 길이로), 세 점 사이의 거리 a = |BC|, b = |AC|, c = |AB|는 월드 좌표에서 계산된다. 모르는 것은 O에서 각 점까지의 거리 s<sub>1</sub>, s<sub>2</sub>, s<sub>3</sub>뿐이다. 삼각형 OBC, OAC, OAB에 코사인 법칙을 쓰면</p>
+<pre><code>s2² + s3² − 2 s2 s3 cos α = a²       cos α = j2 · j3
+s1² + s3² − 2 s1 s3 cos β = b²       cos β = j1 · j3
+s1² + s2² − 2 s1 s2 cos γ = c²       cos γ = j1 · j2</code></pre>
+  <p>미지수 셋, 2차 방정식 셋이다. s<sub>2</sub> = u s<sub>1</sub>, s<sub>3</sub> = v s<sub>1</sub>로 놓고 정리하면 v에 대한 4차 방정식 하나가 남는다(그루너트, 1841). 4차 방정식의 양의 실근마다 u, s<sub>1</sub>이 정해지고, 세 점의 카메라 좌표 s<sub>k</sub>j<sub>k</sub>가 나온다. 마지막으로 월드 좌표의 세 점과 카메라 좌표의 세 점을 맞추는 R, t를 구하면 된다(점 대응으로 강체 변환을 구하는 카브시 방법, 14절).</p>
+  <h3>해가 여러 개</h3>
+  <p>4차 방정식이라 해가 최대 4개 나온다. 기하학적으로도 같은 세 방향 벡터와 같은 삼각형 크기를 만족하는 카메라 위치가 여러 곳 있을 수 있다. 그래서 넷째 점을 투영해 재투영 오차가 가장 작은 해를 고른다. 16절 코드의 결과에서 해가 2개 나왔고, 하나는 회전 오차 1.1°로 정답, 다른 하나는 119°나 틀려서 넷째 점이 387 px 떨어진 곳에 찍힌다. 정답 해의 1.1° 오차는 점 3개만 쓴 탓에 잡음이 그대로 남은 것이고, 이 정도면 RANSAC의 가설로는 충분하다.</p>
+  <p>그루너트 이후 여러 개선된 풀이가 나왔다. Gao 외(2003)의 풀이는 OpenCV <code>SOLVEPNP_P3P</code>에, Kneip 외(2011)의 풀이는 방향 벡터와 월드 점을 직접 다뤄 빠르고 안정적이며, Ke와 Roumeliotis(2017)의 풀이와 람다 트위스트(Persson과 Nordberg, 2018)는 현재 가장 빠르고 정확한 축에 든다.</p>
+  <div class="warn"><b>퇴화:</b> 세 월드 점이 한 직선 위에 있으면 삼각형이 없어져 풀리지 않는다. 또 카메라 중심이 세 점을 지나는 원을 밑면으로 하는 수직 원기둥(위험 원기둥) 위에 있으면 해가 겹쳐 수치적으로 불안정해진다. RANSAC 안에서는 이런 표본이 나와도 다른 표본이 대신하므로 큰 문제가 되지 않음.</div>
+
+  <h2>11. EPnP</h2>
+  <p>EPnP(Lepetit 외, 2009)는 n개의 점을 모두 쓰면서도 계산량이 n에 비례(O(n))하는 방법이다. 아이디어는 모든 월드 점을 가상의 <b>제어점</b> 4개의 가중 평균으로 표현하는 것이다.</p>
+<pre><code>P_i = Σ_j α_ij c_j       (Σ_j α_ij = 1,   c_1..c_4: 제어점, 보통 점들의 무게중심과 주축 방향)</code></pre>
+  <p>강체 변환은 가중 평균을 보존하므로, 카메라 좌표에서도 같은 가중치 α<sub>ij</sub>로 P'<sub>i</sub> = Σα<sub>ij</sub>c'<sub>j</sub>가 성립한다. 그러면 모르는 것은 n개 점의 3D 좌표가 아니라 카메라 좌표의 제어점 4개, 즉 12개 숫자로 줄어든다. 투영 식은 이 12개에 대해 선형이고, 2n×12 행렬의 영공간에서 해를 찾은 뒤 제어점 사이의 거리가 보존된다는 조건으로 영공간 기저의 계수를 정한다. 마지막에 카메라 좌표의 제어점과 월드 좌표의 제어점을 맞추면 R, t가 나온다.</p>
+  <p>점이 수백 개여도 빠르고, DLT보다 훨씬 정확하다. ORB-SLAM의 재위치화(<code>MLPnPsolver</code>, 이전 버전은 <code>PnPsolver</code>의 EPnP)와 OpenCV <code>SOLVEPNP_EPNP</code>가 이 방법이다. 이 밖에 SQPnP(전역 최적, OpenCV <code>SOLVEPNP_SQPNP</code>), 평면 마커 전용인 IPPE(<code>SOLVEPNP_IPPE</code>)도 알아 두면 좋다.</p>
+
+  <h2>12. 비선형 정밀화: SE(3) 위의 가우스-뉴턴</h2>
+  <h3>문제</h3>
+  <p>선형 해나 P3P 해를 초깃값으로, 모든 인라이어의 재투영 오차를 최소화한다.</p>
+<pre><code>T* = argmin Σ_i ρ( | π(T P_i) − u_i |² / σ_i² )      ρ: 5강의 후버 같은 강건 함수</code></pre>
+  <p>최적화 변수가 회전을 포함하므로 3강에서 배운 대로 리 대수의 섭동 δ = (ρ, φ) ∈ ℝ⁶로 업데이트한다. 여기서는 왼쪽 섭동 T ← exp(δ<sup>∧</sup>) T를 쓴다.</p>
+  <h3>야코비안 유도</h3>
+  <p>카메라 좌표의 점 P' = TP = (X', Y', Z')에 대해 연쇄 법칙을 쓴다.</p>
+<pre><code>∂u/∂δ = ∂u/∂P' · ∂P'/∂δ
+
+∂u/∂P' = [ fx/Z'    0     −fx X'/Z'² ]          (6강 13절, 4절과 같은 2×3)
+         [  0     fy/Z'   −fy Y'/Z'² ]
+
+exp(δ^) P' ≈ (I + φ^) P' + ρ = P' + ρ − P'^ φ
+∂P'/∂δ = [ I   −[P']× ]                          (3×6, 3강의 왼쪽 섭동)</code></pre>
+  <p>곱해서 정리하면 재투영 오차의 pose 야코비안 2×6이 나온다. Visual SLAM에서 가장 자주 쓰는 식이므로 한 번은 직접 곱해 보자(연습문제 3).</p>
+<pre><code>        [ fx/Z'   0     −fx X'/Z'²   −fx X'Y'/Z'²       fx + fx X'²/Z'²   −fx Y'/Z' ]
+J  =    [  0    fy/Z'   −fy Y'/Z'²   −fy − fy Y'²/Z'²   fy X'Y'/Z'²        fy X'/Z' ]
+          └──── 이동 ρ (3) ────┘      └──────────── 회전 φ (3) ──────────────┘</code></pre>
+  <p>여기서 오차를 r = (예측 − 관측)으로 둔 경우이고, 『Visual SLAM 14강』처럼 r = (관측 − 예측)으로 두면 J의 부호가 모두 바뀐다. 또 δ의 순서를 (φ, ρ)로 두는 라이브러리(Sophus는 (ρ, φ), GTSAM은 (φ, ρ))도 있으니 열 순서를 반드시 확인하자.</p>
+  <p>이 J로 H = ΣJᵀJ(6×6), g = ΣJᵀr을 쌓고 δ = −H⁻¹g를 구해 T ← exp(δ<sup>∧</sup>)T로 업데이트한다. 16절 코드는 DLT(점 6개)의 거친 초깃값(재투영 15.4 px)에서 시작해 세 번 만에 1.17 px로 수렴하고, 회전 오차 0.08°, 위치 오차 0.25 cm까지 줄어든다. 점 50개 DLT(0.16°, 2.0 cm)보다도 확연히 좋다.</p>
+  <div class="note"><b>ORB-SLAM의 모션 전용 BA:</b> 트래킹에서 매 프레임 pose를 정할 때 지도 점은 고정하고 pose만 최적화한다(<code>Optimizer::PoseOptimization</code>). 후버 커널을 쓰고, 최적화를 네 번 돌리면서 매번 카이제곱 문턱(단안 5.991)을 넘는 대응을 이상치로 표시해 다음 회차에서 빼고, 문턱 안으로 돌아오면 다시 넣는다. 10번씩 반복하는 g2o 최적화 네 번이 한 프레임의 트래킹이다.</div>
+
+  <h2>13. RANSAC과 PnP</h2>
+  <p>지도 점과 새 특징점의 매칭에도 오답이 섞인다. 8강 9절의 RANSAC을 그대로 쓰되, 가설을 P3P(최소 표본 3, 해를 고르는 데 1개 더)로 만든다. 표본이 작아 반복이 적게 든다. 인라이어 비율 50%, 신뢰도 99%에서 3점은 35번, DLT의 6점은 293번이다.</p>
+<pre><code>반복:
+  1. 대응 4개를 뽑아 앞의 3개로 P3P, 넷째로 해를 고른다
+  2. 모든 대응의 재투영 오차를 재고, 문턱 안의 수를 센다
+     문턱: 자유도 2의 카이제곱 95% → |r|² &lt; 5.991 σ²,  |r| &lt; 2.45 σ
+끝나면: 가장 좋은 가설의 인라이어로 EPnP 또는 DLT → 가우스-뉴턴 정밀화</code></pre>
+  <p>16절 코드에서 50개 중 20개(40%)를 무작위 이상치로 바꾸면, 전체를 DLT로 풀 때 회전이 146°나 틀어지지만 RANSAC + P3P는 이상치를 하나도 받아들이지 않고 인라이어 29개를 골라, 정밀화 후 회전 오차 0.11°, 위치 오차 0.8 cm를 낸다. OpenCV의 <code>solvePnPRansac</code>이 이 흐름을 한 함수로 제공한다.</p>
+
+  <h2>14. 3D-3D 정렬</h2>
+  <p>스테레오나 RGB-D 카메라는 매 프레임 점의 3D 위치를 직접 준다. 그러면 두 프레임의 대응 3D 점 집합 {p<sub>i</sub>}, {q<sub>i</sub>}을 맞추는 R, t를 구하면 된다.</p>
+<pre><code>min Σ | q_i − (R p_i + t) |²
+
+1. 무게중심 p̄, q̄를 빼고  2. W = Σ (q_i − q̄)(p_i − p̄)ᵀ = U S Vᵀ
+3. R = U diag(1, 1, det(UVᵀ)) Vᵀ     4. t = q̄ − R p̄</code></pre>
+  <p>이것이 카브시(Kabsch) 또는 우메야마(Umeyama) 방법으로, 닫힌 해가 있다. 우메야마는 스케일 s까지 함께 구하며(Sim(3)), 13강에서 단안 SLAM의 루프 클로저와 궤적 평가(ATE 계산)에 다시 나온다. 대응을 모를 때는 가장 가까운 점을 대응으로 두고 정렬을 반복하는 ICP(Iterative Closest Point)를 쓴다. 10절의 P3P 마지막 단계에서도 이 방법을 썼다.</p>
+
+  <h2>15. 손으로 풀어보는 예제</h2>
+  <h3>스테레오 삼각측량</h3>
+  <p>f = 450 px, (c<sub>x</sub>, c<sub>y</sub>) = (320, 240), 기준선 0.5 m인 스테레오 카메라에서, 왼쪽 이미지 (365, 285)와 오른쪽 이미지 (320, 285)가 대응한다.</p>
+<pre><code>시차 d = 365 − 320 = 45 px
+Z = f b / d = 450 · 0.5 / 45 = 5 m
+X = (u1 − cx) Z / f = 45 · 5 / 450 = 0.5 m
+Y = (v1 − cy) Z / f = 45 · 5 / 450 = 0.5 m
+P = (0.5, 0.5, 5)
+
+시차가 1 px 틀리면 (σ_d = 1):  σ_Z ≈ Z² / (f b) = 25 / 225 ≈ 0.11 m
+시차각 α ≈ b / Z = 0.1 rad ≈ 5.7°</code></pre>
+  <p>16절 코드의 선형 삼각측량도 같은 (0.5, 0.5, 5)를 낸다.</p>
+  <h3>야코비안 숫자로 보기</h3>
+  <p>같은 점 P' = (0.5, 0.5, 5)에서 12절의 야코비안을 계산하자(f<sub>x</sub> = f<sub>y</sub> = 450).</p>
+<pre><code>fx/Z' = 90,   fx X'/Z'² = 9,   fx X'Y'/Z'² = 4.5,   fx + fx X'²/Z'² = 454.5,   fx Y'/Z' = 45
+
+J = [ 90    0   −9    −4.5    454.5   −45  ]
+    [  0   90   −9  −454.5      4.5    45  ]</code></pre>
+  <p>읽는 법: y축 둘레 회전 φ<sub>y</sub>가 1 rad이면 u가 454.5 px 움직이니, 1°면 약 7.9 px다. 반면 x 방향 이동 ρ<sub>x</sub>가 1 cm면 u가 0.9 px 움직인다. 즉 이미지는 회전에 훨씬 민감하다. 회전은 픽셀로 쉽게 드러나서 잘 추정되고, 이동은 5 m 앞의 점으로는 잘 드러나지 않아 덜 정확하다. 이동을 잘 추정하려면 가까운 점이 필요함. 13절의 결과에서도 회전 오차(0.1°)가 이동 오차(0.8 cm)보다 상대적으로 훨씬 작다. 또 J의 x 이동 열(90, 0)과 y 회전 열(454.5, 4.5)이 거의 같은 방향이라는 점도 보자. 시야가 좁으면 "옆으로 이동"과 "옆으로 회전"이 비슷하게 보여 둘을 구별하기 어려워진다. 넓은 시야와 다양한 깊이의 점이 pose 추정에 중요한 이유다.</p>
+
+  <h2>16. 코드로 확인하기</h2>
+  <h3>1) 삼각측량과 깊이 정밀도</h3>
+  <p>5절의 공식을 실험으로 확인하고, 카메라 다섯 대에서 선형 해와 재투영 오차 최소화를 비교한다. 깊이 오차는 튀는 점에 영향받지 않도록 중앙값 기반 표준편차(1.4826 × 중앙 절대 편차)로 쟀다.</p>
+<pre><code>import numpy as np
+rng = np.random.default_rng(9)
+
+K = np.array([[450.0, 0, 320], [0, 450.0, 240], [0, 0, 1]])
+def proj(T, P):
+    """T: 3x4 [R|t] (월드 -&gt; 카메라), P: Nx3 -&gt; 픽셀 Nx2"""
+    Pc = P @ T[:, :3].T + T[:, 3]
+    u = Pc @ K.T
+    return u[:, :2] / u[:, 2:]
+
+def triangulate(T1, T2, u1, u2):
+    """선형(DLT) 삼각측량. 각 점마다 4x4 A의 영공간"""
+    P1, P2 = K @ T1, K @ T2
+    X = []
+    for a, b in zip(u1, u2):
+        A = np.stack([a[0] * P1[2] - P1[0], a[1] * P1[2] - P1[1],
+                      b[0] * P2[2] - P2[0], b[1] * P2[2] - P2[1]])
+        x = np.linalg.svd(A)[2][-1]
+        X.append(x[:3] / x[3])
+    return np.array(X)
+
+def triangulate_n(Ts, us):
+    """카메라 N대의 선형 삼각측량 (한 점). 행 2N개"""
+    A = []
+    for T, u in zip(Ts, us):
+        P = K @ T
+        A += [u[0] * P[2] - P[0], u[1] * P[2] - P[1]]
+    x = np.linalg.svd(np.array(A))[2][-1]
+    return x[:3] / x[3]
+
+def refine(Ts, us, X, iters=10):
+    """재투영 오차를 가우스-뉴턴으로 최소화 (점 하나, 카메라 고정)"""
+    for _ in range(iters):
+        H = np.zeros((3, 3)); g = np.zeros(3)
+        for T, u in zip(Ts, us):
+            Pc = T[:, :3] @ X + T[:, 3]
+            x, y, z = Pc
+            r = K[:2, :2] @ (Pc[:2] / z) + K[:2, 2] - u
+            Jp = np.array([[K[0, 0] / z, 0, -K[0, 0] * x / z**2],
+                           [0, K[1, 1] / z, -K[1, 1] * y / z**2]])
+            J = Jp @ T[:, :3]
+            H += J.T @ J; g += J.T @ r
+        X = X - np.linalg.solve(H, g)
+    return X
+
+if __name__ == "__main__":
+    # 1) 기준선과 깊이에 따른 깊이 오차: 실험 vs 공식 sigma_Z = Z^2 sigma / (f b)
+    sig = 0.5
+    print("왼쪽 카메라 원점, 오른쪽 카메라는 x로 b만큼. 픽셀 잡음 0.5 px, 점 2000개씩")
+    print(" 기준선   깊이   시차각   깊이 오차(실험)  공식 Z²σ/(f b)   깨진 점(뒤쪽 또는 3Z 너머)")
+    for b in (0.1, 0.5):
+        T1 = np.c_[np.eye(3), np.zeros(3)]
+        T2 = np.c_[np.eye(3), [-b, 0, 0]]
+        for Z in (1, 2, 5, 10, 20):
+            P = np.c_[rng.uniform(-0.3, 0.3, 2000) * Z, rng.uniform(-0.2, 0.2, 2000) * Z, np.full(2000, float(Z))]
+            u1 = proj(T1, P) + rng.normal(0, sig, (2000, 2))
+            u2 = proj(T2, P) + rng.normal(0, sig, (2000, 2))
+            X = triangulate(T1, T2, u1, u2)
+            e = np.abs(X[:, 2] - Z)
+            bad = np.mean((X[:, 2] &lt; 0) | (X[:, 2] &gt; 3 * Z)) * 100
+            err = np.median(e) * 1.4826            # 중앙값으로 잰 표준편차 (튀는 값에 강함)
+            par = np.degrees(2 * np.arctan(b / 2 / Z))
+            pred = Z**2 * sig * np.sqrt(2) / (K[0, 0] * b)
+            print(f" {b:4.1f} m  {Z:3d} m  {par:6.2f}°   {err:9.3f} m       {pred:9.3f} m       {bad:5.1f}%")
+    print(" (공식의 σ는 시차 d = u1 - u2의 잡음이라 √2·0.5 px를 넣음)")
+
+    # 2) 선형 해 vs 재투영 오차 최소화, 카메라 5대 (옆으로 0.1 m씩)
+    Ts = [np.c_[np.eye(3), [-x, 0, 0]] for x in (0.0, 0.1, 0.2, 0.3, 0.4)]
+    P = np.c_[rng.uniform(-1, 1, 300), rng.uniform(-1, 1, 300), rng.uniform(4, 8, 300)]
+    us = [proj(T, P) + rng.normal(0, 1.0, (300, 2)) for T in Ts]
+    two, lin, ref = [], [], []
+    for i in range(300):
+        X2 = triangulate(Ts[0], Ts[-1], us[0][i:i+1], us[-1][i:i+1])[0]
+        Xn = triangulate_n(Ts, [u[i] for u in us])
+        Xr = refine(Ts, [u[i] for u in us], Xn)
+        two.append(np.linalg.norm(X2 - P[i])); lin.append(np.linalg.norm(Xn - P[i])); ref.append(np.linalg.norm(Xr - P[i]))
+    print(f"\n카메라 5대(기준선 0.4 m), 잡음 1 px, 점 300개: 3D 위치 오차 평균")
+    print(f"  양 끝 두 장으로 선형 삼각측량   {np.mean(two) * 100:6.2f} cm")
+    print(f"  다섯 장 모두 선형 삼각측량     {np.mean(lin) * 100:6.2f} cm")
+    print(f"  다섯 장 재투영 오차 최소화(GN) {np.mean(ref) * 100:6.2f} cm")
+
+    # 3) 손 예제 확인
+    T1 = np.c_[np.eye(3), np.zeros(3)]; T2 = np.c_[np.eye(3), [-0.5, 0, 0]]
+    X = triangulate(T1, T2, np.array([[365.0, 285.0]]), np.array([[320.0, 285.0]]))[0]
+    print("\n손 예제: u1 = (365, 285), u2 = (320, 285), b = 0.5 m →", np.round(X, 3))</code></pre>
+<pre><code>왼쪽 카메라 원점, 오른쪽 카메라는 x로 b만큼. 픽셀 잡음 0.5 px, 점 2000개씩
+ 기준선   깊이   시차각   깊이 오차(실험)  공식 Z²σ/(f b)   깨진 점(뒤쪽 또는 3Z 너머)
+  0.1 m    1 m    5.72°       0.016 m           0.016 m         0.0%
+  0.1 m    2 m    2.86°       0.062 m           0.063 m         0.0%
+  0.1 m    5 m    1.15°       0.396 m           0.393 m         0.0%
+  0.1 m   10 m    0.57°       1.605 m           1.571 m         0.0%
+  0.1 m   20 m    0.29°       6.142 m           6.285 m         1.8%
+  0.5 m    1 m   28.07°       0.003 m           0.003 m         0.0%
+  0.5 m    2 m   14.25°       0.013 m           0.013 m         0.0%
+  0.5 m    5 m    5.72°       0.077 m           0.079 m         0.0%
+  0.5 m   10 m    2.86°       0.314 m           0.314 m         0.0%
+  0.5 m   20 m    1.43°       1.234 m           1.257 m         0.0%
+ (공식의 σ는 시차 d = u1 - u2의 잡음이라 √2·0.5 px를 넣음)
+
+카메라 5대(기준선 0.4 m), 잡음 1 px, 점 300개: 3D 위치 오차 평균
+  양 끝 두 장으로 선형 삼각측량    23.32 cm
+  다섯 장 모두 선형 삼각측량      19.76 cm
+  다섯 장 재투영 오차 최소화(GN)  19.77 cm
+
+손 예제: u1 = (365, 285), u2 = (320, 285), b = 0.5 m → [0.5 0.5 5. ]</code></pre>
+  <ul>
+    <li>공식과 실험이 거의 일치한다. 기준선 0.1 m에서 깊이 20 m는 시차각 0.29°로, 깊이 오차가 6 m이고 점의 1.8%는 아예 깨진다. 5절의 시차 검사가 왜 필요한지 보여 줌.</li>
+    <li>기준선을 0.5 m로 늘리면 같은 깊이에서 오차가 정확히 5분의 1이 된다.</li>
+    <li>시점을 늘리면 정확도가 좋아지고(23.3 → 19.8 cm), 이 배치에서는 재투영 오차 최소화의 이득이 거의 없다(4절).</li>
+  </ul>
+  <h3>2) PnP: DLT, P3P, 가우스-뉴턴, RANSAC</h3>
+  <p>카메라 앞 3~8 m의 점 50개, 픽셀 잡음 1 px. 12절의 야코비안을 그대로 코드로 옮겼다.</p>
+<pre><code>import numpy as np
+rng = np.random.default_rng(19)
+
+K = np.array([[450.0, 0, 320], [0, 450.0, 240], [0, 0, 1]])
+Ki = np.linalg.inv(K)
+def hat(v): return np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
+def expSO3(w):
+    th = np.linalg.norm(w)
+    if th &lt; 1e-12: return np.eye(3) + hat(w)
+    A = hat(w / th); return np.eye(3) + np.sin(th) * A + (1 - np.cos(th)) * A @ A
+def proj(R, t, P):
+    u = (P @ R.T + t) @ K.T
+    return u[:, :2] / u[:, 2:]
+def rot_err(Ra, Rb): return np.degrees(np.arccos(np.clip((np.trace(Ra.T @ Rb) - 1) / 2, -1, 1)))
+
+# 참값 pose (월드 -&gt; 카메라), 월드 점 50개 (카메라 앞 3~8 m)
+R_true = expSO3(np.array([0.1, -0.25, 0.05])); t_true = np.array([0.3, -0.2, 1.0])
+Pc = np.c_[rng.uniform(-2, 2, 50), rng.uniform(-1.5, 1.5, 50), rng.uniform(3, 8, 50)]
+Pw = (Pc - t_true) @ R_true                       # 카메라 좌표 -&gt; 월드 좌표
+u = proj(R_true, t_true, Pw) + rng.normal(0, 1.0, (50, 2))
+
+def pnp_dlt(Pw, u):
+    """12개 미지수 [R|t]를 선형으로 (정규화 좌표 사용), 점 6개 이상"""
+    x = np.c_[u, np.ones(len(u))] @ Ki.T
+    A = []
+    for X, (a, b, _) in zip(np.c_[Pw, np.ones(len(Pw))], x):
+        A.append(np.r_[X, np.zeros(4), -a * X]); A.append(np.r_[np.zeros(4), X, -b * X])
+    M = np.linalg.svd(np.array(A))[2][-1].reshape(3, 4)
+    U, S, Vt = np.linalg.svd(M[:, :3])
+    s = np.sign(np.linalg.det(U @ Vt))
+    R = s * U @ Vt; scale = s * S.mean()          # 가장 가까운 회전으로 고치고 스케일을 나눔
+    return R, M[:, 3] / scale
+
+def kabsch(A, B):
+    """B ≈ R A + t 인 R, t (점 대응 3개 이상, 1강·13강의 우메야마에서 스케일 뺀 것)"""
+    ma, mb = A.mean(0), B.mean(0)
+    U, _, Vt = np.linalg.svd((B - mb).T @ (A - ma))
+    D = np.diag([1, 1, np.sign(np.linalg.det(U @ Vt))])
+    R = U @ D @ Vt; return R, mb - R @ ma
+
+def p3p(Pw3, u3):
+    """그루너트(Grunert) P3P: 해 최대 4개"""
+    j = np.c_[u3, np.ones(3)] @ Ki.T; j /= np.linalg.norm(j, axis=1)[:, None]
+    a = np.linalg.norm(Pw3[1] - Pw3[2]); b = np.linalg.norm(Pw3[0] - Pw3[2]); c = np.linalg.norm(Pw3[0] - Pw3[1])
+    ca, cb, cg = j[1] @ j[2], j[0] @ j[2], j[0] @ j[1]
+    p, q = (a*a - c*c) / (b*b), (a*a + c*c) / (b*b)
+    A4 = (p - 1)**2 - 4 * c*c / (b*b) * ca**2
+    A3 = 4 * (p * (1 - p) * cb - (1 - q) * ca * cg + 2 * c*c / (b*b) * ca**2 * cb)
+    A2 = 2 * (p**2 - 1 + 2 * p**2 * cb**2 + 2 * (b*b - c*c) / (b*b) * ca**2
+              - 4 * q * ca * cb * cg + 2 * (b*b - a*a) / (b*b) * cg**2)
+    A1 = 4 * (-p * (1 + p) * cb + 2 * a*a / (b*b) * cg**2 * cb - (1 - q) * ca * cg)
+    A0 = (1 + p)**2 - 4 * a*a / (b*b) * cg**2
+    sols = []
+    for v in np.roots([A4, A3, A2, A1, A0]):
+        if abs(v.imag) &gt; 1e-6 or v.real &lt;= 0: continue
+        v = v.real
+        uu = ((-1 + p) * v*v - 2 * p * cb * v + 1 + p) / (2 * (cg - v * ca))
+        s1 = np.sqrt(b*b / (1 + v*v - 2 * v * cb))
+        Q = np.array([s1, uu * s1, v * s1])[:, None] * j     # 카메라 좌표의 세 점
+        if uu &lt;= 0: continue
+        sols.append(kabsch(Pw3, Q))
+    return sols
+
+def refine(R, t, Pw, u, iters=10):
+    """재투영 오차를 가우스-뉴턴으로. 왼쪽 섭동 T &lt;- exp(δ) T, δ = (ρ, φ)"""
+    for it in range(iters):
+        Pc = Pw @ R.T + t; X, Y, Z = Pc.T
+        r = (proj(R, t, Pw) - u).ravel()
+        fx, fy = K[0, 0], K[1, 1]
+        J = np.zeros((len(Pw), 2, 6))
+        J[:, 0, 0] = fx / Z;  J[:, 0, 2] = -fx * X / Z**2
+        J[:, 0, 3] = -fx * X * Y / Z**2; J[:, 0, 4] = fx + fx * X**2 / Z**2; J[:, 0, 5] = -fx * Y / Z
+        J[:, 1, 1] = fy / Z;  J[:, 1, 2] = -fy * Y / Z**2
+        J[:, 1, 3] = -fy - fy * Y**2 / Z**2; J[:, 1, 4] = fy * X * Y / Z**2; J[:, 1, 5] = fy * X / Z
+        J = J.reshape(-1, 6)
+        d = -np.linalg.solve(J.T @ J, J.T @ r)
+        dR = expSO3(d[3:]); R, t = dR @ R, dR @ t + d[:3]       # 이동 부분은 1차 근사
+        if it &lt; 4 or it == iters - 1:
+            print(f"    반복 {it + 1}: 재투영 RMS {np.sqrt(2 * np.mean(r**2)):.4f} px, |δ| = {np.linalg.norm(d):.2e}")
+    return R, t
+
+def rms(R, t, Pw, u): return np.sqrt(np.mean(np.sum((proj(R, t, Pw) - u)**2, 1)))
+
+if __name__ == "__main__":
+    print(f"참 pose의 재투영 RMS {rms(R_true, t_true, Pw, u):.3f} px (잡음 1 px)\n")
+    for n in (6, 50):
+        R, t = pnp_dlt(Pw[:n], u[:n])
+        print(f"DLT 점 {n:2d}개: 회전 오차 {rot_err(R, R_true):6.3f}°, 위치 오차 {np.linalg.norm(t - t_true) * 100:6.2f} cm, 재투영 RMS {rms(R, t, Pw, u):7.3f} px")
+
+    sols = p3p(Pw[:3], u[:3])
+    print(f"\nP3P (점 3개): 해 {len(sols)}개")
+    for k, (R, t) in enumerate(sols):
+        print(f"  해 {k + 1}: 회전 오차 {rot_err(R, R_true):7.3f}°, 넷째 점 재투영 오차 {np.linalg.norm(proj(R, t, Pw[3:4]) - u[3]):8.2f} px")
+
+    print("\nDLT(점 6개) 결과를 초깃값으로 가우스-뉴턴 (점 50개)")
+    R0, t0 = pnp_dlt(Pw[:6], u[:6])
+    R, t = refine(R0, t0, Pw, u)
+    print(f"  최종: 회전 오차 {rot_err(R, R_true):.3f}°, 위치 오차 {np.linalg.norm(t - t_true) * 100:.2f} cm")
+
+    # RANSAC + P3P: 40% 이상치
+    uo = u.copy(); bad = rng.choice(50, 20, replace=False)
+    uo[bad] = rng.uniform([0, 0], [640, 480], (20, 2))
+    best = (0, None)
+    for it in range(200):
+        idx = rng.choice(50, 4, replace=False)        # 3점으로 풀고 넷째 점으로 해를 고름
+        for R, t in p3p(Pw[idx[:3]], uo[idx[:3]]):
+            if np.linalg.norm(proj(R, t, Pw[idx[3:]]) - uo[idx[3]]) &gt; 10: continue
+            inl = np.linalg.norm(proj(R, t, Pw) - uo, axis=1) &lt; 2.45 * 1.0   # 자유도 2, 95%: √5.99 σ
+            if inl.sum() &gt; best[0]: best = (inl.sum(), inl)
+    inl = best[1]
+    print(f"\nRANSAC + P3P, 이상치 20개(40%), 200회: 인라이어 {inl.sum()}개 (그중 진짜 이상치 {np.isin(np.where(inl)[0], bad).sum()}개)")
+    R, t = pnp_dlt(Pw[inl], uo[inl])
+    R, t = refine(R, t, Pw[inl], uo[inl], iters=5)
+    print(f"  인라이어로 DLT + GN: 회전 오차 {rot_err(R, R_true):.3f}°, 위치 오차 {np.linalg.norm(t - t_true) * 100:.2f} cm")
+    R, t = pnp_dlt(Pw, uo)
+    print(f"  (비교) 이상치 포함 전체로 DLT: 회전 오차 {rot_err(R, R_true):.2f}°, 위치 오차 {np.linalg.norm(t - t_true) * 100:.1f} cm")</code></pre>
+<pre><code>참 pose의 재투영 RMS 1.193 px (잡음 1 px)
+
+DLT 점  6개: 회전 오차  1.283°, 위치 오차  25.37 cm, 재투영 RMS  15.436 px
+DLT 점 50개: 회전 오차  0.155°, 위치 오차   2.00 cm, 재투영 RMS   1.471 px
+
+P3P (점 3개): 해 2개
+  해 1: 회전 오차   1.112°, 넷째 점 재투영 오차     6.11 px
+  해 2: 회전 오차 119.188°, 넷째 점 재투영 오차   387.19 px
+
+DLT(점 6개) 결과를 초깃값으로 가우스-뉴턴 (점 50개)
+    반복 1: 재투영 RMS 15.4360 px, |δ| = 2.28e-01
+    반복 2: 재투영 RMS 1.4780 px, |δ| = 1.95e-02
+    반복 3: 재투영 RMS 1.1704 px, |δ| = 1.04e-04
+    반복 4: 재투영 RMS 1.1704 px, |δ| = 2.10e-08
+    반복 10: 재투영 RMS 1.1704 px, |δ| = 3.15e-16
+  최종: 회전 오차 0.079°, 위치 오차 0.25 cm
+
+RANSAC + P3P, 이상치 20개(40%), 200회: 인라이어 29개 (그중 진짜 이상치 0개)
+    반복 1: 재투영 RMS 1.3122 px, |δ| = 2.57e-02
+    반복 2: 재투영 RMS 1.0565 px, |δ| = 1.50e-04
+    반복 3: 재투영 RMS 1.0565 px, |δ| = 4.29e-08
+    반복 4: 재투영 RMS 1.0565 px, |δ| = 7.06e-11
+    반복 5: 재투영 RMS 1.0565 px, |δ| = 1.05e-13
+  인라이어로 DLT + GN: 회전 오차 0.108°, 위치 오차 0.79 cm
+  (비교) 이상치 포함 전체로 DLT: 회전 오차 145.60°, 위치 오차 798.9 cm</code></pre>
+  <ul>
+    <li>참 pose의 재투영 RMS가 1.19 px인데 가우스-뉴턴 결과는 1.17 px로 오히려 작다. 최적화가 잡음에도 조금 맞춰지기 때문이며(과적합), 재투영 오차가 참값보다 작다고 pose가 참값보다 좋은 것은 아니다.</li>
+    <li>가우스-뉴턴은 둘째 반복에서 이미 1.48 px, 셋째 반복에서 수렴한다. 잔차가 작은 문제라 2차 수렴에 가깝다(5강 6절).</li>
+    <li>RANSAC 결과의 인라이어 29개는 진짜 인라이어 30개 중 하나를 문턱 2.45 px 밖으로 놓친 것이다.</li>
+  </ul>
+  <h3>C++ (OpenCV)</h3>
+<pre><code>#include &lt;opencv2/calib3d.hpp&gt;
+
+// 삼각측량: P1, P2는 3x4 투영 행렬 K[R|t], p1, p2는 2xN 픽셀 좌표
+cv::Mat X4;                                     // 4xN 동차 좌표
+cv::triangulatePoints(P1, P2, p1, p2, X4);
+// 각 열을 넷째 성분으로 나누고, 깊이 양수와 재투영 오차를 검사할 것
+
+// PnP + RANSAC: 3D 점 (월드), 2D 점 (픽셀)
+std::vector&lt;cv::Point3f&gt; Pw;  std::vector&lt;cv::Point2f&gt; uv;
+cv::Mat rvec, tvec;  std::vector&lt;int&gt; inliers;
+cv::solvePnPRansac(Pw, uv, K, dist, rvec, tvec, false,
+                   100,      // 반복
+                   2.45f,    // 재투영 문턱 (px)
+                   0.99, inliers, cv::SOLVEPNP_P3P);
+// 인라이어만으로 다시 정밀화 (레벤버그-마쿼트)
+cv::solvePnPRefineLM(sel(Pw, inliers), sel(uv, inliers), K, dist, rvec, tvec);
+
+cv::Mat R;  cv::Rodrigues(rvec, R);             // rvec: 회전 벡터 (3강의 so(3))
+// 주의: R, tvec은 T_cw (월드 → 카메라). 카메라 위치는 C = −Rᵀ tvec</code></pre>
+
+  <h2>17. 디버깅 체크리스트</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>증상</th><th>의심할 것</th></tr></thead>
+    <tbody>
+      <tr><td>삼각측량한 점이 카메라 뒤에 있음</td><td>T<sub>cw</sub>와 T<sub>wc</sub> 혼동, 대응 순서 뒤바뀜, 시차 부족</td></tr>
+      <tr><td>점들이 카메라에서 방사형으로 길게 퍼짐</td><td>정상적인 깊이 불확실성(5절). 기준선이 짧거나 점이 멂</td></tr>
+      <tr><td>일부 점이 수백 m 밖으로 튐</td><td>넷째 성분 w ≈ 0, 시차 검사 누락</td></tr>
+      <tr><td>PnP 결과의 카메라 위치가 엉뚱함</td><td>rvec, tvec을 카메라 위치로 착각. C = −Rᵀt</td></tr>
+      <tr><td>가우스-뉴턴이 발산</td><td>야코비안 부호(예측−관측 vs 관측−예측), δ 순서 (ρ, φ) vs (φ, ρ), 왼쪽/오른쪽 섭동 혼동</td></tr>
+      <tr><td>PnP가 수렴은 하는데 이동만 부정확</td><td>점이 모두 멀거나 시야가 좁음(15절의 이동-회전 모호성)</td></tr>
+      <tr><td>P3P 해가 0개</td><td>세 점이 거의 일직선, 단위 벡터 정규화 누락</td></tr>
+      <tr><td>정밀화 후 재투영 오차가 줄지 않음</td><td>왜곡 미보정 픽셀과 왜곡 없는 투영 모델의 혼용(6강)</td></tr>
+    </tbody>
+  </table></div>
+  <p>야코비안 문제는 수치 미분과 비교하는 것이 가장 빠르다. δ의 각 성분을 10⁻⁶만큼 움직여 재투영을 다시 계산하고 해석적 J의 열과 비교하자. 열 하나만 틀려 있으면 그 성분의 부호나 순서를 의심하면 된다.</p>
+
+  <h2>18. 핵심 정리</h2>
+  <ol class="sum">
+    <li>삼각측량은 pose를 알고 점을 구하고, PnP는 점을 알고 pose를 구함. 둘을 함께 하면 번들 조정</li>
+    <li>선형 삼각측량: 카메라마다 u p3ᵀ − p1ᵀ, v p3ᵀ − p2ᵀ 두 행, AX = 0을 SVD로</li>
+    <li>최대 우도 삼각측량은 재투영 오차 최소화. 시점이 많을수록 정확도가 크게 오름</li>
+    <li>σ_Z ≈ Z²σ_d/(f b): 깊이 오차는 거리의 제곱에 비례, 기준선에 반비례</li>
+    <li>상대 깊이 오차는 시차각에 반비례. ORB-SLAM은 약 1° 미만이면 삼각측량하지 않음</li>
+    <li>삼각측량 점은 시차, 양의 깊이, 재투영 카이제곱, 스케일 일관성으로 검사</li>
+    <li>역깊이 ρ = 1/Z는 거리와 무관한 불확실성을 가지며 무한히 먼 점도 표현함</li>
+    <li>PnP: DLT(6점, 부정확), P3P(3점+1, 해 최대 4개), EPnP(O(n)), 비선형 정밀화</li>
+    <li>재투영 오차의 pose 야코비안 = ∂π/∂P' · [I, −[P']×], 2×6</li>
+    <li>이미지는 회전에 민감하고 이동에 덜 민감함. 가까운 점과 넓은 시야가 이동 추정에 중요</li>
+    <li>RANSAC + P3P로 가설, 인라이어로 EPnP와 가우스-뉴턴. 문턱은 자유도 2의 5.991σ²</li>
+    <li>3D-3D는 카브시/우메야마의 닫힌 해, 대응을 모르면 ICP</li>
+  </ol>
+
+  <h2>19. 더 읽을거리</h2>
+  <ul>
+    <li>『Visual SLAM 14강』 7장 시각 오도메트리 1의 삼각측량, 3D-2D(PnP), 3D-3D(ICP) 절: 12절의 야코비안 유도가 같은 흐름으로 나옴(부호 규약 차이에 주의).</li>
+    <li>Hartley, Zisserman, 『Multiple View Geometry』 12장 구조 계산(삼각측량), 7장 카메라 행렬 계산(DLT).</li>
+    <li>Lepetit, Moreno-Noguer, Fua, 「EPnP: An Accurate O(n) Solution to the PnP Problem」(2009).</li>
+    <li>Kneip, Scaramuzza, Siegwart, 「A Novel Parametrization of the Perspective-Three-Point Problem」(2011).</li>
+    <li>Civera, Davison, Montiel, 「Inverse Depth Parametrization for Monocular SLAM」(2008): 7절의 원 논문.</li>
+    <li>ORB-SLAM3 소스의 <code>Optimizer::PoseOptimization</code>, <code>LocalMapping::CreateNewMapPoints</code>: 6절과 12절의 실제 구현.</li>
+  </ul>
+  <p><b>다음 강 예고</b>: 이 강의에서 점을 고정하고 pose를 다듬었고(PnP), pose를 고정하고 점을 다듬었다(삼각측량). 10강은 카메라 여러 대와 점 수천 개를 한꺼번에 다듬는 번들 조정을 다룬다. 재투영 오차를 pose와 점 모두로 미분한 야코비안이 어떤 희소 구조를 갖는지, 그 구조를 슈어 보수로 이용해 거대한 정규 방정식을 빠르게 푸는 방법, 그리고 g2o와 Ceres로 구현하는 법이 주제다.</p>
+
+  <h2>연습문제</h2>
+  <p>답을 아래 칸에 적어 두자. 적은 답은 이 브라우저에 저장되고, <b>답안 전체 복사</b>를 누르면 모든 답을 한 번에 복사할 수 있음. 해설은 10강이 열릴 때 이 페이지에 함께 추가됨. 1~4번은 필수, 5번은 도전 문제다.</p>
+  <div class="ex"><h4>문제 1 · 계산</h4><p>f = 500 px, 기준선 12 cm인 스테레오 카메라가 있다. (1) 시차가 20 px인 점의 깊이는? (2) 시차 잡음이 σ<sub>d</sub> = 0.5 px일 때 그 점의 깊이 오차 σ<sub>Z</sub>는? (3) 깊이 10 m에서 σ<sub>Z</sub> ≤ 0.1 m를 얻으려면 기준선이 얼마나 되어야 하는가? (4) 이 카메라에서 시차가 0.5 px보다 작아지는(시차가 잡음과 같아지는) 거리는 대략 어디부터인가?</p><label for="a1">내 답</label><textarea id="a1"></textarea></div>
+  <div class="ex"><h4>문제 2 · 개념</h4><p>(1) 선형 삼각측량이 최소화하는 |AX|가 재투영 오차와 다른 이유를 A의 행이 어떻게 만들어졌는지로 설명하자. 두 오차의 차이가 커지는 배치는 어떤 경우인가? (2) 실험실에서 빨간 사각형이 P보다 먼 쪽으로 더 길게 늘어나는 이유를 Z = f b / d로 설명하고, 역깊이 표현이 이 문제를 어떻게 줄이는지 적자.</p><label for="a2">내 답</label><textarea id="a2"></textarea></div>
+  <div class="ex"><h4>문제 3 · 계산</h4><p>f<sub>x</sub> = f<sub>y</sub> = 400인 카메라에서 카메라 좌표 P' = (1, −0.5, 4)인 점이 있다. (1) ∂u/∂P' (2×3)와 ∂P'/∂δ = [I, −[P']×] (3×6)를 직접 쓰고 곱해서 2×6 야코비안을 구하자. (2) y축 둘레 회전 1°와 x 방향 이동 5 cm는 각각 이 점의 픽셀을 대략 얼마나 움직이는가? (3) 이 결과가 "이동보다 회전이 잘 추정된다"는 말과 어떻게 이어지는지 설명하자.</p><label for="a3">내 답</label><textarea id="a3"></textarea></div>
+  <div class="ex"><h4>문제 4 · 함정</h4><p>누군가 지도 점 수백 개와 그 이미지 좌표로 <code>solvePnP</code>를 돌려 rvec과 tvec을 얻고, tvec을 그대로 카메라 궤적으로 그렸더니 카메라가 앞으로 걸어갔는데도 궤적이 이리저리 휘었다. 무엇을 잘못했는지, 올바른 카메라 위치와 방향은 어떻게 얻는지 설명하자. 또 이 지도 점들이 2 cm 떨어진 두 키프레임에서 8 m 앞의 점들을 삼각측량해 만든 것이라면, 트래킹 결과에 어떤 문제가 추가로 생길지 적자.</p><label for="a4">내 답</label><textarea id="a4"></textarea></div>
+  <div class="ex"><h4>문제 5 · 도전</h4><p>(1) 10절의 세 코사인 법칙 식에서 해가 최대 4개인 이유를 설명하자. 힌트: 2차 방정식 세 개의 베주(Bézout) 상한은 8인데, (s<sub>1</sub>, s<sub>2</sub>, s<sub>3</sub>)과 (−s<sub>1</sub>, −s<sub>2</sub>, −s<sub>3</sub>)의 관계를 생각하자. (2) 세 월드 점이 한 직선 위에 있으면 P3P가 풀리지 않는 이유를 기하학적으로 설명하자. (3) PnP의 가우스-뉴턴에서 왼쪽 섭동 T ← exp(δ<sup>∧</sup>)T 대신 오른쪽 섭동 T ← T exp(δ<sup>∧</sup>)를 쓰면 ∂P'/∂δ가 어떻게 바뀌는지 유도하자.</p><label for="a5">내 답</label><textarea id="a5"></textarea></div>
+  <div class="bar"><button class="btn pri" id="copyAns" type="button">답안 전체 복사</button><label class="done"><input type="checkbox" id="doneChk"> 이 강의 완료로 표시</label><span class="flash" id="ansMsg"></span></div>
+
+  <nav class="pn" id="pn" aria-label="이전 다음 강의"></nav>
+</article>
+<aside class="toc" id="toc" aria-label="목차"></aside>
+</div>
+
+<footer class="band foot"><div class="in"><span>Visual SLAM 강의노트 · 진도와 답안은 이 브라우저에만 저장됨.</span><a href="../index.html">홈으로</a></div></footer>
+
+<script src="../assets/app.js"></script>
+<script src="../assets/lesson-09.js"></script>
+<script>{ window.SLAM.lessonPage(9); }</script>
+</body>
+</html>
